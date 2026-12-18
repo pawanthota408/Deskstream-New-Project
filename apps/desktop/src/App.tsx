@@ -262,13 +262,6 @@ export function App() {
     };
   }, [signalingUrl]);
 
-  const identityRef = useRef(identity);
-  identityRef.current = identity;
-  const remoteIdRef = useRef(remoteId);
-  remoteIdRef.current = remoteId;
-  const incomingSessionRef = useRef(incomingSession);
-  incomingSessionRef.current = incomingSession;
-
   useEffect(() => {
     const unlistenPerm = listen<boolean>("control-permission", (event) => {
       setRemoteControlOn(Boolean(event.payload));
@@ -297,13 +290,6 @@ export function App() {
       unlistenChat.then((fn) => fn()).catch(() => { });
     };
   }, []);
-
-  const identityRef = useRef(identity);
-  identityRef.current = identity;
-  const remoteIdRef = useRef(remoteId);
-  remoteIdRef.current = remoteId;
-  const incomingSessionRef = useRef(incomingSession);
-  incomingSessionRef.current = incomingSession;
 
   useEffect(() => {
     setChatMessages([]);
