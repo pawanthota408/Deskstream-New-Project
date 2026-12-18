@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Deskstream - Active Remote Session</title>
+    <script type="module" crossorigin src="/assets/session-D5X2Y7eZ.js"></script>
+    <link rel="modulepreload" crossorigin href="/assets/RemoteSessionWindow-Cmidpqak.js">
+    <link rel="stylesheet" crossorigin href="/assets/RemoteSessionWindow-le8gn6Rh.css">
+  </head>
+  <body style="margin:0;padding:0;background:#132238;color:#f8fafc;font-family:'Segoe UI',sans-serif;">
+    <div id="root">
+      <div style="display:flex;flex-direction:column;align-items:center;justify-content:center;height:100vh;background:#132238;color:#f8fafc;">
+        <div style="font-size:20px;font-weight:700;color:#ef4444;margin-bottom:8px;">Deskstream</div>
+        <div style="font-size:14px;color:#cbd5e1;">Deskstream — Initializing Remote Session...</div>
+      </div>
+    </div>
+    <script>
+      window.addEventListener("error", function (e) {
+        var root = document.getElementById("root");
+        if (root) {
+          root.innerHTML =
+            '<div style="padding:24px;background:#132238;color:#fecaca;height:100vh;box-sizing:border-box;">' +
+            '<h2>Session Startup Error</h2>' +
+            '<pre style="white-space:pre-wrap;">' + String(e.message || e.error || "Unknown script error") + '</pre>' +
+            '</div>';
+        }
+      });
+      window.addEventListener("unhandledrejection", function (e) {
+        var root = document.getElementById("root");
+        if (root && root.innerText.indexOf("Initializing Remote Session") !== -1) {
+          root.innerHTML =
+            '<div style="padding:24px;background:#132238;color:#fecaca;height:100vh;box-sizing:border-box;">' +
+            '<h2>Session Initialization Error</h2>' +
+            '<pre style="white-space:pre-wrap;">' + String(e.reason || "Unhandled promise rejection") + '</pre>' +
+            '</div>';
+        }
+      });
+    </script>
+  </body>
+</html>
