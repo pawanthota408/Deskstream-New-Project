@@ -130,6 +130,13 @@ export function App() {
   const [sharingDir, setSharingDir] = useState<SharingDirection>("idle");
   const [mediaDiag, setMediaDiag] = useState<MediaDiagnostics | null>(null);
 
+  const identityRef = useRef(identity);
+  identityRef.current = identity;
+  const remoteIdRef = useRef(remoteId);
+  remoteIdRef.current = remoteId;
+  const incomingSessionRef = useRef(incomingSession);
+  incomingSessionRef.current = incomingSession;
+
   useEffect(() => {
     Promise.all([
       getNativeHealthCheck(),
@@ -181,21 +188,21 @@ export function App() {
           }
           const resolvedRemoteId = isHostAccept
             ? String(
-              incomingSession?.callerId ||
+              incomingSessionRef.current?.callerId ||
               msg.from_device_id ||
-              remoteId ||
+              remoteIdRef.current ||
               "",
             )
             : String(
               lastRequestedTargetRef.current ||
               msg.to_device_id ||
-              remoteId ||
+              remoteIdRef.current ||
               "",
             );
           invoke("open_session_window_cmd", {
             sessionId: sid,
             role,
-            localId: identity?.device_id || "",
+            localId: identityRef.current?.device_id || "",
             remoteId: resolvedRemoteId,
           }).catch((e) =>
             setError(`Failed to open session window: ${String(e)}`),
@@ -253,7 +260,14 @@ export function App() {
       unlistenDisconnectPromise.then((fn) => fn()).catch(() => { });
       unlistenPromise.then((fn) => fn()).catch(() => { });
     };
-  }, [signalingUrl, lastRequestedTargetRef, identity?.device_id, remoteId, incomingSession?.callerId]);
+  }, [signalingUrl]);
+
+  const identityRef = useRef(identity);
+  identityRef.current = identity;
+  const remoteIdRef = useRef(remoteId);
+  remoteIdRef.current = remoteId;
+  const incomingSessionRef = useRef(incomingSession);
+  incomingSessionRef.current = incomingSession;
 
   useEffect(() => {
     const unlistenPerm = listen<boolean>("control-permission", (event) => {
@@ -283,6 +297,13 @@ export function App() {
       unlistenChat.then((fn) => fn()).catch(() => { });
     };
   }, []);
+
+  const identityRef = useRef(identity);
+  identityRef.current = identity;
+  const remoteIdRef = useRef(remoteId);
+  remoteIdRef.current = remoteId;
+  const incomingSessionRef = useRef(incomingSession);
+  incomingSessionRef.current = incomingSession;
 
   useEffect(() => {
     setChatMessages([]);
