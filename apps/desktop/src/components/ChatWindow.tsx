@@ -39,14 +39,18 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
 
   useEffect(() => {
     emit("deskstream://chat-read", { sessionId }).catch(() => {});
-    invoke<ChatMessage[]>("get_chat_history_cmd")
-      .then((hist) => {
-        if (Array.isArray(hist)) {
-          hist.forEach((m) => seenIdsRef.current.add(m.id));
-          setMessages(hist);
-        }
-      })
-      .catch(() => {});
+    const loadHistory = () => {
+      invoke<ChatMessage[]>("get_chat_messages_cmd")
+        .then((hist) => {
+          if (Array.isArray(hist)) {
+            hist.forEach((m) => seenIdsRef.current.add(m.id));
+            setMessages(hist);
+          }
+        })
+        .catch((err) => setError(`History load failed: ${String(err)}`));
+    };
+    loadHistory();
+    const timer = window.setInterval(loadHistory, 1500);
 
     let unlistenIncoming: (() => void) | undefined;
     listen<ChatMessage>("chat-message", (event) => {
@@ -60,6 +64,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     });
 
     return () => {
+      window.clearInterval(timer);
       unlistenIncoming?.();
     };
   }, [sessionId]);
@@ -81,7 +86,9 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     setError(null);
     try {
       const sent = await invoke<ChatMessage>("send_chat_message_cmd", {
+        senderId: localDeviceId || "Host",
         text: trimmed,
+        authorized: true,
       });
       if (sent?.id && !seenIdsRef.current.has(sent.id)) {
         seenIdsRef.current.add(sent.id);

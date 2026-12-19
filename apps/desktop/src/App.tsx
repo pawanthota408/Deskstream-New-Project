@@ -1627,7 +1627,7 @@ export function App() {
           </span>
         </div>
 
-        <span>Deskstream V64.12.5 — Independent Chat & Floating Controls</span>
+        <span>Deskstream V64.12.5.1 — Chat Integration Fix</span>
       </footer>
     </div>
   );
