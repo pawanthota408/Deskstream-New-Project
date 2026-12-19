@@ -264,7 +264,36 @@ export const FileTransferWindow: React.FC<FileTransferWindowProps> = ({
         ) : activeTransfer ? (
           <>
             <div style={{ fontWeight: 600, color: "#FFFFFF" }}>{activeTransfer.file_name}</div>
-            <div style={{ fontSize: 12, color: "#4ADE80" }}>Status: {activeTransfer.status}</div>
+            <div
+              style={{
+                fontSize: 13,
+                fontWeight: 600,
+                padding: "6px 10px",
+                borderRadius: 6,
+                background:
+                  activeTransfer.status === "Completed" || activeTransfer.status === "Delivered"
+                    ? "#065F46"
+                    : activeTransfer.status === "Failed" || activeTransfer.status === "Rejected" || activeTransfer.status === "Cancelled"
+                      ? "#7F1D1D"
+                      : "#1E293B",
+                color:
+                  activeTransfer.status === "Completed" || activeTransfer.status === "Delivered"
+                    ? "#A7F3D0"
+                    : activeTransfer.status === "Failed" || activeTransfer.status === "Rejected" || activeTransfer.status === "Cancelled"
+                      ? "#FECACA"
+                      : "#4ADE80",
+              }}
+            >
+              {activeTransfer.status === "Completed" || activeTransfer.status === "Delivered"
+                ? "File Transferred Successfully"
+                : activeTransfer.status === "Failed"
+                  ? `Transfer Failed${activeTransfer.error ? `: ${activeTransfer.error}` : ""}`
+                  : activeTransfer.status === "Rejected"
+                    ? "Transfer Rejected by Receiver"
+                    : activeTransfer.status === "Cancelled"
+                      ? "Transfer Cancelled"
+                      : `Status: ${activeTransfer.status}`}
+            </div>
             <div style={{ fontSize: 12, color: "#94A3B8" }}>
               {activeTransfer.transferred_bytes} / {activeTransfer.total_bytes} bytes (
               {activeTransfer.total_bytes > 0
