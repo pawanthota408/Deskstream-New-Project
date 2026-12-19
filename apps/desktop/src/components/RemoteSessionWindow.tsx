@@ -267,13 +267,27 @@ export const RemoteSessionWindow: React.FC<RemoteSessionWindowProps> = ({
 
   const toggleHostExpanded = async (next: boolean) => {
     setHostExpanded(next);
+    const targetW = next ? 280 : 38;
+    const targetH = next ? 440 : 60;
     try {
       const { getCurrentWebviewWindow } = await import("@tauri-apps/api/webviewWindow");
       const { LogicalSize } = await import("@tauri-apps/api/dpi");
       const win = getCurrentWebviewWindow();
-      await win.setSize(next ? new LogicalSize(280, 440) : new LogicalSize(38, 60));
-    } catch {
-      // ignore in non-Tauri test environments
+      await win.setSize(new LogicalSize(targetW, targetH));
+    } catch (err) {
+      setActionError(`Window resize failed: ${String(err)}`);
+    }
+  };
+
+  const handleDragMouseDown = async (e: React.MouseEvent) => {
+    if (e.button !== 0) return;
+    if ((e.target as HTMLElement).closest("button, input, textarea, select, a")) {
+      return;
+    }
+    try {
+      await getCurrentWindow().startDragging();
+    } catch (err) {
+      setActionError(`Window drag failed: ${String(err)}`);
     }
   };
 
@@ -282,6 +296,7 @@ export const RemoteSessionWindow: React.FC<RemoteSessionWindowProps> = ({
       return (
         <div
           data-tauri-drag-region
+          onMouseDown={handleDragMouseDown}
           style={{
             width: "100vw",
             height: "100vh",
@@ -350,6 +365,7 @@ export const RemoteSessionWindow: React.FC<RemoteSessionWindowProps> = ({
       >
         <div
           data-tauri-drag-region
+          onMouseDown={handleDragMouseDown}
           style={{
             display: "flex",
             justifyContent: "space-between",

@@ -1624,7 +1624,7 @@ export function App() {
           </span>
         </div>
 
-        <span>Deskstream V64.12.4.1 — Floating Host Fix</span>
+        <span>Deskstream V64.12.4.2 — Native Floating Window Fix</span>
       </footer>
     </div>
   );
