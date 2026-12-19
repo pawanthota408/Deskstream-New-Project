@@ -186,27 +186,30 @@ export function App() {
           if (!isHostAccept && lastRequestedTargetRef.current) {
             recordRecentConnection(lastRequestedTargetRef.current);
           }
-          const resolvedRemoteId = isHostAccept
-            ? String(
-              incomingSessionRef.current?.callerId ||
-              msg.from_device_id ||
-              msg.callerId ||
-              msg.peerId ||
-              remoteIdRef.current ||
-              "",
-            )
-            : String(
-              lastRequestedTargetRef.current ||
-              msg.to_device_id ||
-              msg.targetId ||
-              msg.peerId ||
-              remoteIdRef.current ||
-              "",
-            );
+          const localDevId = identityRef.current?.device_id || "";
+          const candidates = isHostAccept
+            ? [
+                incomingSessionRef.current?.callerId,
+                msg.from_device_id,
+                msg.callerId,
+                msg.peerId,
+                remoteIdRef.current,
+              ]
+            : [
+                lastRequestedTargetRef.current,
+                msg.to_device_id,
+                msg.targetId,
+                msg.peerId,
+                remoteIdRef.current,
+              ];
+          const resolvedRemoteId =
+            candidates
+              .map((c) => (typeof c === "string" ? c.trim() : ""))
+              .find((c) => c.length > 0 && c !== localDevId) || "";
           invoke("open_session_window_cmd", {
             sessionId: sid,
             role,
-            localId: identityRef.current?.device_id || "",
+            localId: localDevId,
             remoteId: resolvedRemoteId,
           }).catch((e) =>
             setError(`Failed to open session window: ${String(e)}`),
@@ -1621,7 +1624,7 @@ export function App() {
           </span>
         </div>
 
-        <span>Deskstream V64.12.4 — Floating Host Fix</span>
+        <span>Deskstream V64.12.4.1 — Floating Host Fix</span>
       </footer>
     </div>
   );
