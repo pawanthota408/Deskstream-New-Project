@@ -4,6 +4,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { emit } from "@tauri-apps/api/event";
 import "./styles/deskstream-ui.css";
 import { RemoteSessionWindow } from "./components/RemoteSessionWindow";
+import { ChatWindow } from "./components/ChatWindow";
+import { ChatBubbleWindow } from "./components/ChatBubbleWindow";
 
 class SessionErrorBoundary extends React.Component<
   { children: React.ReactNode },
@@ -49,6 +51,7 @@ class SessionErrorBoundary extends React.Component<
 const injected = (
   window as unknown as {
     __DESKSTREAM_SESSION__?: {
+      mode?: string;
       sessionId?: string;
       role?: string;
       localId?: string;
@@ -61,19 +64,35 @@ const sessionId = injected?.sessionId || params.get("sessionId") || "";
 const rawRole = injected?.role || params.get("role") || "viewer";
 const role = (rawRole === "host" ? "host" : "viewer") as "host" | "viewer";
 
+const mode = injected?.mode || params.get("mode") || "session";
 const resolvedRemoteId = injected?.remoteId || params.get("remoteId") || "";
+const resolvedLocalId = injected?.localId || params.get("localId") || "";
 const resolvedRemoteName =
   resolvedRemoteId || (sessionId ? "Connected Peer" : "Pending Peer");
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
     <SessionErrorBoundary>
-      <RemoteSessionWindow
-        sessionId={sessionId}
-        role={role}
-        remoteDeviceName={resolvedRemoteName}
-        remoteDeviceId={resolvedRemoteId}
-        localDeviceName={injected?.localId || params.get("localId") || "Local Device"}
+      {mode === "chat" ? (
+        <ChatWindow
+          sessionId={sessionId}
+          localDeviceId={resolvedLocalId}
+          remoteDeviceId={resolvedRemoteId}
+          remoteDeviceName={resolvedRemoteName}
+        />
+      ) : mode === "bubble" ? (
+        <ChatBubbleWindow
+          sessionId={sessionId}
+          localDeviceId={resolvedLocalId}
+          remoteDeviceId={resolvedRemoteId}
+        />
+      ) : (
+        <RemoteSessionWindow
+          sessionId={sessionId}
+          role={role}
+          remoteDeviceName={resolvedRemoteName}
+          remoteDeviceId={resolvedRemoteId}
+          localDeviceName={resolvedLocalId || "Local Device"}
         onDisconnect={async () => {
           try {
             await emit("deskstream://session-disconnect-requested", { sessionId });
@@ -91,7 +110,8 @@ ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
             // ignore
           }
         }}
-      />
+        />
+      )}
     </SessionErrorBoundary>
   </React.StrictMode>,
 );

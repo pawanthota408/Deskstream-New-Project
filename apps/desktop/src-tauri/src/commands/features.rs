@@ -540,9 +540,116 @@ pub async fn open_session_window_cmd(
 pub async fn close_session_window_cmd(app: tauri::AppHandle) -> Result<(), String> {
     crate::core::diag_log::log_diag("", "", "window", "close_session_window_cmd", "requested");
     use tauri::Manager;
-    if let Some(win) = app.get_webview_window("remote-session") {
-        win.destroy()
-            .map_err(|e| format!("Failed to close session window: {e}"))?;
+    for label in ["remote-session", "remote-chat", "chat-bubble"] {
+        if let Some(win) = app.get_webview_window(label) {
+            let _ = win.destroy();
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn open_chat_window_cmd(
+    app: tauri::AppHandle,
+    session_id: String,
+    local_id: Option<String>,
+    remote_id: Option<String>,
+) -> Result<(), String> {
+    use tauri::Manager;
+    if let Some(existing) = app.get_webview_window("remote-chat") {
+        let _ = existing.show();
+        let _ = existing.unminimize();
+        let _ = existing.set_focus();
+        if let Some(bubble) = app.get_webview_window("chat-bubble") {
+            let _ = bubble.hide();
+        }
+        return Ok(());
+    }
+    let init_script = format!(
+        "window.__DESKSTREAM_SESSION__ = {{ mode: \"chat\", sessionId: {:?}, role: \"host\", localId: {:?}, remoteId: {:?} }};",
+        session_id,
+        local_id.unwrap_or_default(),
+        remote_id.unwrap_or_default(),
+    );
+    let win = tauri::WebviewWindowBuilder::new(
+        &app,
+        "remote-chat",
+        tauri::WebviewUrl::App("session.html?mode=chat".into()),
+    )
+    .title("Deskstream Chat")
+    .inner_size(340.0, 500.0)
+    .min_inner_size(280.0, 360.0)
+    .decorations(false)
+    .always_on_top(true)
+    .resizable(true)
+    .initialization_script(&init_script)
+    .build()
+    .map_err(|e| format!("Failed to open chat window: {e}"))?;
+    if let Ok(Some(monitor)) = win.current_monitor() {
+        let scale = monitor.scale_factor();
+        let work = monitor.work_area();
+        let x = (work.position.x as f64 + work.size.width as f64 - 360.0 * scale)
+            .max(work.position.x as f64);
+        let y = (work.position.y as f64 + (work.size.height as f64 - 500.0 * scale) / 2.0)
+            .max(work.position.y as f64);
+        let _ = win.set_position(tauri::PhysicalPosition::new(x as i32, y as i32));
+    }
+    if let Some(bubble) = app.get_webview_window("chat-bubble") {
+        let _ = bubble.hide();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn close_chat_window_cmd(app: tauri::AppHandle) -> Result<(), String> {
+    use tauri::Manager;
+    if let Some(win) = app.get_webview_window("remote-chat") {
+        let _ = win.hide();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn open_chat_bubble_cmd(
+    app: tauri::AppHandle,
+    session_id: String,
+    local_id: Option<String>,
+    remote_id: Option<String>,
+) -> Result<(), String> {
+    use tauri::Manager;
+    if let Some(existing) = app.get_webview_window("chat-bubble") {
+        let _ = existing.show();
+        return Ok(());
+    }
+    let init_script = format!(
+        "window.__DESKSTREAM_SESSION__ = {{ mode: \"bubble\", sessionId: {:?}, role: \"host\", localId: {:?}, remoteId: {:?} }};",
+        session_id,
+        local_id.unwrap_or_default(),
+        remote_id.unwrap_or_default(),
+    );
+    tauri::WebviewWindowBuilder::new(
+        &app,
+        "chat-bubble",
+        tauri::WebviewUrl::App("session.html?mode=bubble".into()),
+    )
+    .title("Deskstream Chat Notification")
+    .inner_size(48.0, 48.0)
+    .decorations(false)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .resizable(false)
+    .transparent(true)
+    .initialization_script(&init_script)
+    .build()
+    .map_err(|e| format!("Failed to open chat bubble: {e}"))?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn close_chat_bubble_cmd(app: tauri::AppHandle) -> Result<(), String> {
+    use tauri::Manager;
+    if let Some(win) = app.get_webview_window("chat-bubble") {
+        let _ = win.hide();
     }
     Ok(())
 }

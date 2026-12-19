@@ -13,6 +13,7 @@ interface RemoteSessionWindowProps {
 }
 
 export const RemoteSessionWindow: React.FC<RemoteSessionWindowProps> = ({
+  sessionId,
   role,
   remoteDeviceName,
   remoteDeviceId,
@@ -268,7 +269,7 @@ export const RemoteSessionWindow: React.FC<RemoteSessionWindowProps> = ({
   const toggleHostExpanded = async (next: boolean) => {
     setHostExpanded(next);
     const targetW = next ? 280 : 38;
-    const targetH = next ? 440 : 60;
+    const targetH = next ? 360 : 60;
     try {
       const { getCurrentWebviewWindow } = await import("@tauri-apps/api/webviewWindow");
       const { LogicalSize } = await import("@tauri-apps/api/dpi");
@@ -402,9 +403,18 @@ export const RemoteSessionWindow: React.FC<RemoteSessionWindowProps> = ({
         </div>
         <button
           type="button"
-          className="ds-btn-outline"
           onClick={toggleMic}
-          style={{ textAlign: "left", color: "#f8fafc", borderColor: "rgba(148,163,184,0.3)" }}
+          style={{
+            textAlign: "left",
+            background: "#243044",
+            color: "#FFFFFF",
+            border: "1px solid rgba(148,163,184,0.3)",
+            borderRadius: 6,
+            padding: "8px 12px",
+            fontSize: 13,
+            fontWeight: 500,
+            cursor: "pointer",
+          }}
         >
           {micEnabled ? "Mic On (Mute)" : "Mic Off (Unmute)"}
         </button>
@@ -412,22 +422,39 @@ export const RemoteSessionWindow: React.FC<RemoteSessionWindowProps> = ({
           type="button"
           disabled
           title="Camera streaming not yet implemented"
-          className="ds-btn-outline"
-          style={{ textAlign: "left", color: "#64748b", borderColor: "rgba(148,163,184,0.15)", cursor: "not-allowed" }}
+          style={{
+            textAlign: "left",
+            background: "#1E293B",
+            color: "#94A3B8",
+            border: "1px solid rgba(148,163,184,0.18)",
+            borderRadius: 6,
+            padding: "8px 12px",
+            fontSize: 13,
+            fontWeight: 500,
+            cursor: "not-allowed",
+          }}
         >
           Camera (Coming Soon)
         </button>
         <button
           type="button"
-          className="ds-btn-outline"
           onClick={() => invoke("request_reverse_share_cmd").catch(() => {})}
-          style={{ textAlign: "left", color: "#f8fafc", borderColor: "rgba(148,163,184,0.3)" }}
+          style={{
+            textAlign: "left",
+            background: "#243044",
+            color: "#FFFFFF",
+            border: "1px solid rgba(148,163,184,0.3)",
+            borderRadius: 6,
+            padding: "8px 12px",
+            fontSize: 13,
+            fontWeight: 500,
+            cursor: "pointer",
+          }}
         >
           Reverse Screen Sharing
         </button>
         <button
           type="button"
-          className="ds-btn-outline"
           onClick={async () => {
             try {
               const { open } = await import("@tauri-apps/plugin-dialog");
@@ -441,59 +468,43 @@ export const RemoteSessionWindow: React.FC<RemoteSessionWindowProps> = ({
               setActionError(`File transfer failed: ${String(err)}`);
             }
           }}
-          style={{ textAlign: "left", color: "#f8fafc", borderColor: "rgba(148,163,184,0.3)" }}
+          style={{
+            textAlign: "left",
+            background: "#243044",
+            color: "#FFFFFF",
+            border: "1px solid rgba(148,163,184,0.3)",
+            borderRadius: 6,
+            padding: "8px 12px",
+            fontSize: 13,
+            fontWeight: 500,
+            cursor: "pointer",
+          }}
         >
           File Sharing
         </button>
         <button
           type="button"
-          className="ds-btn-outline"
-          onClick={() => setChatOpen((v) => !v)}
-          style={{ textAlign: "left", color: "#f8fafc", borderColor: "rgba(148,163,184,0.3)" }}
+          onClick={() =>
+            invoke("open_chat_window_cmd", {
+              sessionId: sessionId || "",
+              localId: localDeviceName || "",
+              remoteId: remoteDeviceId || remoteDeviceName || "",
+            }).catch((err) => setActionError(`Chat open failed: ${String(err)}`))
+          }
+          style={{
+            textAlign: "left",
+            background: "#243044",
+            color: "#FFFFFF",
+            border: "1px solid rgba(148,163,184,0.3)",
+            borderRadius: 6,
+            padding: "8px 12px",
+            fontSize: 13,
+            fontWeight: 500,
+            cursor: "pointer",
+          }}
         >
           Chat ({chatMessages.length})
         </button>
-        {chatOpen && (
-          <div
-            style={{
-              display: "flex",
-              flexDirection: "column",
-              gap: 6,
-              background: "rgba(15,23,42,0.85)",
-              border: "1px solid rgba(148,163,184,0.25)",
-              borderRadius: 6,
-              padding: 6,
-              maxHeight: 140,
-            }}
-          >
-            <div style={{ overflowY: "auto", flex: 1, fontSize: 11, display: "flex", flexDirection: "column", gap: 4 }}>
-              {chatMessages.map((m) => (
-                <div key={m.id}>
-                  <strong>{m.direction === "outgoing" ? localDeviceName : remoteDeviceName}: </strong>
-                  <span>{m.text}</span>
-                </div>
-              ))}
-              <div ref={chatEndRef} />
-            </div>
-            <div style={{ display: "flex", gap: 4 }}>
-              <input
-                value={chatInput}
-                onChange={(e) => setChatInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    handleSendChat();
-                  }
-                }}
-                placeholder="Message..."
-                style={{ flex: 1, fontSize: 11, padding: "4px 6px", borderRadius: 4, border: "1px solid #334155", background: "#1e293b", color: "#f8fafc" }}
-              />
-              <button type="button" onClick={handleSendChat} style={{ fontSize: 11, padding: "4px 8px", borderRadius: 4, background: "#2563eb", color: "#fff", border: "none", cursor: "pointer" }}>
-                Send
-              </button>
-            </div>
-          </div>
-        )}
         {incomingFileOffer && (
           <div
             style={{

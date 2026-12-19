@@ -82,7 +82,11 @@ pub fn run() {
             commands::features::list_audio_devices_cmd,
             commands::features::set_speaker_muted_cmd,
             commands::features::open_session_window_cmd,
-            commands::features::close_session_window_cmd
+            commands::features::close_session_window_cmd,
+            commands::features::open_chat_window_cmd,
+            commands::features::close_chat_window_cmd,
+            commands::features::open_chat_bubble_cmd,
+            commands::features::close_chat_bubble_cmd
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

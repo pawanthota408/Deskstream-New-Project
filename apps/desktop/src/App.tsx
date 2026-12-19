@@ -90,6 +90,7 @@ export function App() {
   const [perms, setPerms] = useState<SessionPermissions | null>(null);
   const [remoteId, setRemoteId] = useState("");
   const lastRequestedTargetRef = useRef("");
+  const lastAcceptedCallerRef = useRef("");
   const pendingAcceptSessionIdRef = useRef<string | null>(null);
   const signalingUrl =
     import.meta.env.VITE_DESKSTREAM_SIGNALING_URL ??
@@ -167,6 +168,7 @@ export function App() {
         const msg = JSON.parse(event.payload) as Record<string, unknown>;
         if (msg.type === "registered") setSignalingStatus("online");
         if (msg.type === "session.incoming") {
+          lastAcceptedCallerRef.current = String(msg.callerId || "");
           setIncomingSession({ sessionId: String(msg.sessionId), callerId: String(msg.callerId) });
         }
         if (msg.type === "session.accepted") {
@@ -190,6 +192,7 @@ export function App() {
           const candidates = isHostAccept
             ? [
                 incomingSessionRef.current?.callerId,
+                lastAcceptedCallerRef.current,
                 msg.from_device_id,
                 msg.callerId,
                 msg.peerId,
@@ -1624,7 +1627,7 @@ export function App() {
           </span>
         </div>
 
-        <span>Deskstream V64.12.4.2 — Native Floating Window Fix</span>
+        <span>Deskstream V64.12.5 — Independent Chat & Floating Controls</span>
       </footer>
     </div>
   );
