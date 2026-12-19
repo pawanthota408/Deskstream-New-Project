@@ -651,7 +651,11 @@ pub async fn start_webrtc_session_cmd(
                                         }
                                     }
                                 }
-                                let _ = app_c.emit("chat-message", val.clone());
+                                let app_emit = app_c.clone();
+                                let val_emit = val.clone();
+                                tokio::spawn(async move {
+                                    let _ = app_emit.emit("chat-message", val_emit);
+                                });
                             } else if val.get("type").and_then(|v| v.as_str()) == Some("chat.ack") {
                                 use tauri::{Emitter, Manager};
                                 if let Some(mid) = val.get("id").and_then(|v| v.as_str()) {
@@ -935,7 +939,11 @@ pub async fn start_webrtc_session_cmd(
                                                     }
                                                 });
                                             }
-                                            let _ = app_e.emit("chat-message", val);
+                                            let app_emit = app_e.clone();
+                                            let val_emit = val.clone();
+                                            tokio::spawn(async move {
+                                                let _ = app_emit.emit("chat-message", val_emit);
+                                            });
                                         } else if val.get("type").and_then(|v| v.as_str())
                                             == Some("reverse.request")
                                         {
