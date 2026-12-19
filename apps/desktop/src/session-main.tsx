@@ -61,14 +61,18 @@ const sessionId = injected?.sessionId || params.get("sessionId") || "";
 const rawRole = injected?.role || params.get("role") || "viewer";
 const role = (rawRole === "host" ? "host" : "viewer") as "host" | "viewer";
 
+const resolvedRemoteId = injected?.remoteId || params.get("remoteId") || "";
+const resolvedRemoteName =
+  resolvedRemoteId || (sessionId ? "Connected Peer" : "Pending Peer");
+
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
     <SessionErrorBoundary>
       <RemoteSessionWindow
         sessionId={sessionId}
         role={role}
-        remoteDeviceName={injected?.remoteId || params.get("remoteId") || "Pending Peer"}
-        remoteDeviceId={injected?.remoteId || params.get("remoteId") || ""}
+        remoteDeviceName={resolvedRemoteName}
+        remoteDeviceId={resolvedRemoteId}
         localDeviceName={injected?.localId || params.get("localId") || "Local Device"}
         onDisconnect={async () => {
           try {

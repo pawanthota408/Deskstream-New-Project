@@ -519,8 +519,8 @@ pub async fn open_session_window_cmd(
         "Deskstream - Active Remote Session"
     })
     .inner_size(
-        if is_host { 34.0 } else { 1280.0 },
-        if is_host { 52.0 } else { 800.0 },
+        if is_host { 38.0 } else { 1280.0 },
+        if is_host { 60.0 } else { 800.0 },
     )
     .resizable(!is_host)
     .initialization_script(&init_script);

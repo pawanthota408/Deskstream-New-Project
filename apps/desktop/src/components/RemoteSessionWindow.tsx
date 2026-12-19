@@ -271,7 +271,7 @@ export const RemoteSessionWindow: React.FC<RemoteSessionWindowProps> = ({
       const { getCurrentWebviewWindow } = await import("@tauri-apps/api/webviewWindow");
       const { LogicalSize } = await import("@tauri-apps/api/dpi");
       const win = getCurrentWebviewWindow();
-      await win.setSize(next ? new LogicalSize(280, 420) : new LogicalSize(34, 52));
+      await win.setSize(next ? new LogicalSize(280, 440) : new LogicalSize(38, 60));
     } catch {
       // ignore in non-Tauri test environments
     }
@@ -359,9 +359,16 @@ export const RemoteSessionWindow: React.FC<RemoteSessionWindowProps> = ({
             cursor: "grab",
           }}
         >
-          <span style={{ fontWeight: 600, fontSize: 12 }}>
-            Sharing → {remoteDeviceName}
-          </span>
+          <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+            <span style={{ fontWeight: 600, fontSize: 12 }}>
+              {remoteDeviceName && remoteDeviceName !== "Pending Peer"
+                ? remoteDeviceName
+                : remoteDeviceId || "Connected Peer"}
+            </span>
+            <span style={{ fontSize: 10, color: "#4ade80" }}>
+              ● Connected · Sharing Screen
+            </span>
+          </div>
           <button
             type="button"
             aria-label="Collapse Host Controls"
@@ -392,7 +399,7 @@ export const RemoteSessionWindow: React.FC<RemoteSessionWindowProps> = ({
           className="ds-btn-outline"
           style={{ textAlign: "left", color: "#64748b", borderColor: "rgba(148,163,184,0.15)", cursor: "not-allowed" }}
         >
-          Camera (Pending)
+          Camera (Coming Soon)
         </button>
         <button
           type="button"

@@ -190,12 +190,16 @@ export function App() {
             ? String(
               incomingSessionRef.current?.callerId ||
               msg.from_device_id ||
+              msg.callerId ||
+              msg.peerId ||
               remoteIdRef.current ||
               "",
             )
             : String(
               lastRequestedTargetRef.current ||
               msg.to_device_id ||
+              msg.targetId ||
+              msg.peerId ||
               remoteIdRef.current ||
               "",
             );
@@ -1617,7 +1621,7 @@ export function App() {
           </span>
         </div>
 
-        <span>Deskstream V64.12 — Floating Host Controls</span>
+        <span>Deskstream V64.12.4 — Floating Host Fix</span>
       </footer>
     </div>
   );
