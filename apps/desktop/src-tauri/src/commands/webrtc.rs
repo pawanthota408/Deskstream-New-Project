@@ -617,8 +617,31 @@ pub async fn start_webrtc_session_cmd(
                                     {
                                         if let Some(dc) = dc_guard.as_ref() {
                                             let dc_ack = Arc::clone(dc);
+                                            let mid_log = mid.to_string();
                                             tokio::spawn(async move {
-                                                let _ = dc_ack.send_text(ack).await;
+                                                crate::core::diag_log::log_diag(
+                                                    "",
+                                                    "host",
+                                                    "chat_dc",
+                                                    "chat_ack_send_begin",
+                                                    &format!("id={mid_log}"),
+                                                );
+                                                match dc_ack.send_text(ack).await {
+                                                    Ok(_) => crate::core::diag_log::log_diag(
+                                                        "",
+                                                        "host",
+                                                        "chat_dc",
+                                                        "chat_ack_send_complete",
+                                                        &format!("id={mid_log}"),
+                                                    ),
+                                                    Err(e) => crate::core::diag_log::log_diag(
+                                                        "",
+                                                        "host",
+                                                        "chat_dc",
+                                                        "chat_ack_send_failed",
+                                                        &format!("id={mid_log} err={e}"),
+                                                    ),
+                                                }
                                             });
                                         }
                                     }
@@ -867,10 +890,33 @@ pub async fn start_webrtc_session_cmd(
                                                 })
                                                 .to_string();
                                                 let slot_ack = Arc::clone(&slot_c);
+                                                let mid_log = mid.to_string();
                                                 tokio::spawn(async move {
                                                     let dc_guard = slot_ack.lock().await;
                                                     if let Some(dc) = dc_guard.as_ref() {
-                                                        let _ = dc.send_text(ack).await;
+                                                        crate::core::diag_log::log_diag(
+                                                            "",
+                                                            "viewer",
+                                                            "chat_dc",
+                                                            "chat_ack_send_begin",
+                                                            &format!("id={mid_log}"),
+                                                        );
+                                                        match dc.send_text(ack).await {
+                                                            Ok(_) => crate::core::diag_log::log_diag(
+                                                                "",
+                                                                "viewer",
+                                                                "chat_dc",
+                                                                "chat_ack_send_complete",
+                                                                &format!("id={mid_log}"),
+                                                            ),
+                                                            Err(e) => crate::core::diag_log::log_diag(
+                                                                "",
+                                                                "viewer",
+                                                                "chat_dc",
+                                                                "chat_ack_send_failed",
+                                                                &format!("id={mid_log} err={e}"),
+                                                            ),
+                                                        }
                                                     }
                                                 });
                                             }
