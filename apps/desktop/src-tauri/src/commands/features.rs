@@ -404,22 +404,39 @@ pub fn open_received_folder_cmd(
 }
 
 #[tauri::command]
-pub fn request_reverse_share_cmd(state: State<'_, FeatureState>) -> Result<bool, String> {
-    let mut pending = state
-        .reverse_share_pending
-        .lock()
-        .map_err(|_| "Lock poisoned")?;
-    *pending = true;
+pub async fn request_reverse_share_cmd(
+    state: State<'_, FeatureState>,
+    media: State<'_, Arc<ActiveMediaState>>,
+) -> Result<bool, String> {
+    {
+        let mut pending = state
+            .reverse_share_pending
+            .lock()
+            .map_err(|_| "Lock poisoned")?;
+        *pending = true;
+    }
+    let dc = media.chat_dc.lock().await.clone();
+    if let Some(dc) = dc {
+        let wire = serde_json::json!({ "type": "reverse.request" }).to_string();
+        let _ = dc.send_text(wire).await;
+    }
+    crate::core::diag_log::log_diag("", "", "reverse", "reverse_request_sent", "ok");
     Ok(true)
 }
 
 #[tauri::command]
-pub fn respond_reverse_share_cmd(
+pub async fn respond_reverse_share_cmd(
     state: State<'_, FeatureState>,
+    media: State<'_, Arc<ActiveMediaState>>,
     accept: bool,
 ) -> Result<SharingDirection, String> {
     if let Ok(mut pending) = state.reverse_share_pending.lock() {
         *pending = false;
+    }
+    let dc = media.chat_dc.lock().await.clone();
+    if let Some(dc) = dc {
+        let wire = serde_json::json!({ "type": "reverse.respond", "accept": accept }).to_string();
+        let _ = dc.send_text(wire).await;
     }
     let mut dir = state
         .sharing_direction

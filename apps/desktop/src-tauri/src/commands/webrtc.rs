@@ -664,6 +664,16 @@ pub async fn start_webrtc_session_cmd(
                                 }
                                 let _ = app_c.emit("chat-ack", val);
                             } else if val.get("type").and_then(|v| v.as_str())
+                                == Some("reverse.request")
+                            {
+                                use tauri::Emitter;
+                                let _ = app_c.emit("reverse-share-request", serde_json::json!({}));
+                            } else if val.get("type").and_then(|v| v.as_str())
+                                == Some("reverse.respond")
+                            {
+                                use tauri::Emitter;
+                                let _ = app_c.emit("reverse-share-response", val.clone());
+                            } else if val.get("type").and_then(|v| v.as_str())
                                 == Some("quality.set")
                             {
                                 if let Some(mode) = val.get("mode").and_then(|v| v.as_str()) {
@@ -926,6 +936,16 @@ pub async fn start_webrtc_session_cmd(
                                                 });
                                             }
                                             let _ = app_e.emit("chat-message", val);
+                                        } else if val.get("type").and_then(|v| v.as_str())
+                                            == Some("reverse.request")
+                                        {
+                                            use tauri::Emitter;
+                                            let _ = app_e.emit("reverse-share-request", serde_json::json!({}));
+                                        } else if val.get("type").and_then(|v| v.as_str())
+                                            == Some("reverse.respond")
+                                        {
+                                            use tauri::Emitter;
+                                            let _ = app_e.emit("reverse-share-response", val.clone());
                                         } else if val.get("type").and_then(|v| v.as_str())
                                             == Some("chat.ack")
                                         {
