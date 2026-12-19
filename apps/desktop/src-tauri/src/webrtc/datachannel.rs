@@ -137,6 +137,9 @@ impl ChatStore {
 
     fn push_bounded(&self, msg: ChatMessage) {
         if let Ok(mut q) = self.messages.lock() {
+            if q.iter().any(|m| m.id == msg.id) {
+                return;
+            }
             if q.len() >= MAX_CHAT_HISTORY {
                 q.pop_front();
             }
@@ -369,5 +372,51 @@ mod tests {
         let _ = host_pc.close().await;
         let _ = viewer_pc.close().await;
         assert!(RTCSessionDescription::default().sdp.is_empty());
+    }
+
+    #[test]
+    fn bidirectional_100_messages_identical_text_and_dedup() {
+        let store = ChatStore::new();
+        for i in 0..100 {
+            let msg = store
+                .create_outgoing("111222333", &format!("v2h-{i}"), true)
+                .unwrap();
+            assert!(!msg.id.is_empty());
+        }
+        for i in 0..100 {
+            store.record_incoming(
+                format!("remote-msg-{i}"),
+                "444555666".to_string(),
+                format!("h2v-{i}"),
+                1000 + i as u64,
+            );
+        }
+        let all = store.list();
+        assert_eq!(all.len(), 200);
+
+        // 10 identical-text messages with distinct IDs remain separate
+        let ident_store = ChatStore::new();
+        for i in 0..10 {
+            ident_store.record_incoming(
+                format!("ident-{i}"),
+                "444555666".to_string(),
+                "hi".to_string(),
+                2000 + i as u64,
+            );
+        }
+        assert_eq!(ident_store.list().len(), 10);
+
+        // Duplicate message ID replay is deduplicated
+        ident_store.record_incoming(
+            "ident-0".to_string(),
+            "444555666".to_string(),
+            "hi".to_string(),
+            2000,
+        );
+        assert_eq!(ident_store.list().len(), 10);
+
+        // Session isolation: clear resets history
+        ident_store.clear();
+        assert_eq!(ident_store.list().len(), 0);
     }
 }

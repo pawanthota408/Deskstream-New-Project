@@ -1627,7 +1627,7 @@ export function App() {
           </span>
         </div>
 
-        <span>Deskstream V64.12.5.2 — Bidirectional Chat Fix</span>
+        <span>Deskstream V64.12.5.3 — Bidirectional Chat Recovery</span>
       </footer>
     </div>
   );

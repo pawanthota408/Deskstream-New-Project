@@ -85,8 +85,13 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     setSending(true);
     setError(null);
     try {
+      if (!localDeviceId) {
+        setError("Send failed: local device identity unavailable");
+        setSending(false);
+        return;
+      }
       const sent = await invoke<ChatMessage>("send_chat_message_cmd", {
-        senderId: localDeviceId || "Host",
+        senderId: localDeviceId,
         text: trimmed,
         authorized: true,
       });
