@@ -241,17 +241,45 @@ mod tests {
             Box::pin(async {})
         }));
 
+        let host_rx_done = Arc::new(tokio::sync::Notify::new());
+        let host_rx_done_c = Arc::clone(&host_rx_done);
+        let host_dc_ack = Arc::clone(&host_dc);
         let host_chat_c = Arc::clone(&host_chat);
         let ack_received_c = Arc::clone(&ack_received);
         host_dc.on_message(Box::new(move |msg: DataChannelMessage| {
             let hc = Arc::clone(&host_chat_c);
             let notify = Arc::clone(&ack_received_c);
+            let host_rx_done_c = Arc::clone(&host_rx_done_c);
+            let host_dc_ack = Arc::clone(&host_dc_ack);
             Box::pin(async move {
                 if let Ok(val) = serde_json::from_slice::<serde_json::Value>(&msg.data) {
                     if val.get("type").and_then(|v| v.as_str()) == Some("chat.ack") {
                         if let Some(id) = val.get("id").and_then(|v| v.as_str()) {
                             hc.mark_status(id, DeliveryStatus::Delivered);
                             notify.notify_one();
+                        }
+                    } else if val.get("type").and_then(|v| v.as_str()) == Some("chat.msg") {
+                        if let (Some(id), Some(sender), Some(text)) = (
+                            val.get("id").and_then(|v| v.as_str()),
+                            val.get("sender").and_then(|v| v.as_str()),
+                            val.get("text").and_then(|v| v.as_str()),
+                        ) {
+                            hc.record_incoming(
+                                id.to_string(),
+                                sender.to_string(),
+                                text.to_string(),
+                                1000,
+                            );
+                            let ack = serde_json::json!({"type": "chat.ack", "id": id});
+                            let _ = host_dc_ack.send_text(ack.to_string()).await;
+                            let incoming_count = hc
+                                .list()
+                                .iter()
+                                .filter(|m| m.direction == MessageDirection::Incoming)
+                                .count();
+                            if incoming_count >= 100 {
+                                host_rx_done_c.notify_one();
+                            }
                         }
                     }
                 }
@@ -347,10 +375,12 @@ mod tests {
         assert_eq!(host_chat.list()[0].direction, MessageDirection::Outgoing);
 
         // Send 100 consecutive viewer-to-host messages (including repeated identical content)
-        for i in 0..100u32 {
+        let mut sent_ids = std::collections::HashSet::new();
+        for _ in 0..100u32 {
             let v_out = viewer_chat
                 .create_outgoing("Viewer-PC", "ping", true)
                 .unwrap();
+            sent_ids.insert(v_out.id.clone());
             let v_payload = serde_json::json!({
                 "type": "chat.msg",
                 "id": v_out.id,
@@ -364,14 +394,31 @@ mod tests {
                 .send_text(v_payload.to_string())
                 .await
                 .unwrap();
-            if i == 99 {
-                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-            }
         }
+        tokio::time::timeout(std::time::Duration::from_secs(5), host_rx_done.notified())
+            .await
+            .expect("Host did not receive all 100 viewer-to-host messages");
+
+        let host_incoming: Vec<_> = host_chat
+            .list()
+            .into_iter()
+            .filter(|m| m.direction == MessageDirection::Incoming)
+            .collect();
+        assert_eq!(
+            host_incoming.len(),
+            100,
+            "Host must receive exactly 100 viewer messages"
+        );
+        let received_ids: std::collections::HashSet<_> =
+            host_incoming.iter().map(|m| m.id.clone()).collect();
+        assert_eq!(
+            received_ids, sent_ids,
+            "All 100 message IDs must match with no duplicates"
+        );
+        assert!(host_incoming.iter().all(|m| m.text == "ping"));
 
         let _ = host_pc.close().await;
         let _ = viewer_pc.close().await;
-        assert!(RTCSessionDescription::default().sdp.is_empty());
     }
 
     #[test]
