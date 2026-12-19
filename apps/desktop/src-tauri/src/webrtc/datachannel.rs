@@ -286,6 +286,8 @@ mod tests {
             })
         }));
 
+        let viewer_acks_done = Arc::new(tokio::sync::Notify::new());
+        let viewer_acks_done_c = Arc::clone(&viewer_acks_done);
         let viewer_dc_slot: Arc<Mutex<Option<Arc<webrtc::data_channel::RTCDataChannel>>>> =
             Arc::new(Mutex::new(None));
         let viewer_dc_slot_c = Arc::clone(&viewer_dc_slot);
@@ -293,11 +295,13 @@ mod tests {
         viewer_pc.on_data_channel(Box::new(move |dc| {
             let slot = Arc::clone(&viewer_dc_slot_c);
             let vc = Arc::clone(&viewer_chat_c);
+            let v_acks_done = Arc::clone(&viewer_acks_done_c);
             Box::pin(async move {
                 let dc_ack = Arc::clone(&dc);
                 dc.on_message(Box::new(move |msg: DataChannelMessage| {
                     let vc2 = Arc::clone(&vc);
                     let dc_ack2 = Arc::clone(&dc_ack);
+                    let v_acks_done2 = Arc::clone(&v_acks_done);
                     Box::pin(async move {
                         if let Ok(val) = serde_json::from_slice::<serde_json::Value>(&msg.data) {
                             if val.get("type").and_then(|v| v.as_str()) == Some("chat.msg") {
@@ -307,6 +311,21 @@ mod tests {
                                 vc2.record_incoming(id.clone(), sender, text, 1000);
                                 let ack = serde_json::json!({"type": "chat.ack", "id": id});
                                 let _ = dc_ack2.send_text(ack.to_string()).await;
+                            } else if val.get("type").and_then(|v| v.as_str()) == Some("chat.ack") {
+                                if let Some(id) = val.get("id").and_then(|v| v.as_str()) {
+                                    vc2.mark_status(id, DeliveryStatus::Delivered);
+                                    let acked_count = vc2
+                                        .list()
+                                        .iter()
+                                        .filter(|m| {
+                                            m.direction == MessageDirection::Outgoing
+                                                && m.status == DeliveryStatus::Delivered
+                                        })
+                                        .count();
+                                    if acked_count >= 100 {
+                                        v_acks_done2.notify_one();
+                                    }
+                                }
                             }
                         }
                     })
@@ -416,6 +435,24 @@ mod tests {
             "All 100 message IDs must match with no duplicates"
         );
         assert!(host_incoming.iter().all(|m| m.text == "ping"));
+
+        tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            viewer_acks_done.notified(),
+        )
+        .await
+        .expect("Viewer did not receive all 100 chat.ack responses");
+        let viewer_delivered = viewer_chat
+            .list()
+            .into_iter()
+            .filter(|m| {
+                m.direction == MessageDirection::Outgoing && m.status == DeliveryStatus::Delivered
+            })
+            .count();
+        assert_eq!(
+            viewer_delivered, 100,
+            "All 100 viewer messages must be ACKed"
+        );
 
         let _ = host_pc.close().await;
         let _ = viewer_pc.close().await;
