@@ -237,7 +237,10 @@ pub async fn respond_file_transfer_cmd(
             "transfer_id={} accept={} has_save_path={}",
             transfer_id,
             accept,
-            save_path.as_deref().map(|p| !p.trim().is_empty()).unwrap_or(false)
+            save_path
+                .as_deref()
+                .map(|p| !p.trim().is_empty())
+                .unwrap_or(false)
         ),
     );
 
@@ -586,7 +589,12 @@ pub async fn open_session_window_cmd(
 pub async fn close_session_window_cmd(app: tauri::AppHandle) -> Result<(), String> {
     crate::core::diag_log::log_diag("", "", "window", "close_session_window_cmd", "requested");
     use tauri::Manager;
-    for label in ["remote-session", "remote-chat", "chat-bubble"] {
+    for label in [
+        "remote-session",
+        "remote-chat",
+        "chat-bubble",
+        "remote-file-transfer",
+    ] {
         if let Some(win) = app.get_webview_window(label) {
             let _ = win.destroy();
         }
@@ -695,6 +703,48 @@ pub async fn open_chat_bubble_cmd(
 pub async fn close_chat_bubble_cmd(app: tauri::AppHandle) -> Result<(), String> {
     use tauri::Manager;
     if let Some(win) = app.get_webview_window("chat-bubble") {
+        let _ = win.hide();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn open_file_transfer_window_cmd(
+    app: tauri::AppHandle,
+    remote_id: Option<String>,
+) -> Result<(), String> {
+    use tauri::Manager;
+    if let Some(existing) = app.get_webview_window("remote-file-transfer") {
+        let _ = existing.show();
+        let _ = existing.unminimize();
+        let _ = existing.set_focus();
+        return Ok(());
+    }
+    let init_script = format!(
+        "window.__DESKSTREAM_SESSION__ = {{ mode: \"file-transfer\", remoteId: {:?} }};",
+        remote_id.unwrap_or_default(),
+    );
+    tauri::WebviewWindowBuilder::new(
+        &app,
+        "remote-file-transfer",
+        tauri::WebviewUrl::App("session.html?mode=file-transfer".into()),
+    )
+    .title("Deskstream File Transfer")
+    .inner_size(380.0, 320.0)
+    .min_inner_size(320.0, 260.0)
+    .decorations(false)
+    .always_on_top(true)
+    .resizable(true)
+    .initialization_script(&init_script)
+    .build()
+    .map_err(|e| format!("Failed to open file transfer window: {e}"))?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn close_file_transfer_window_cmd(app: tauri::AppHandle) -> Result<(), String> {
+    use tauri::Manager;
+    if let Some(win) = app.get_webview_window("remote-file-transfer") {
         let _ = win.hide();
     }
     Ok(())

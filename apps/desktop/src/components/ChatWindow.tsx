@@ -1,17 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-
-interface ChatMessage {
-  id: string;
-  sender_id?: string;
-  sender?: string;
-  text: string;
-  status: string;
-  timestamp_ms?: number;
-  direction?: "outgoing" | "incoming";
-}
+import { useChatSync, type ChatMessageItem } from "../hooks/useChatSync";
 
 interface ChatWindowProps {
   sessionId: string;
@@ -26,51 +16,14 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   remoteDeviceId,
   remoteDeviceName,
 }) => {
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const { messages, error, setError, appendSent } = useChatSync(sessionId, true);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
-  const seenIdsRef = useRef<Set<string>>(new Set());
-  const fetchSeqRef = useRef(0);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
-
-  useEffect(() => {
-    emit("deskstream://chat-read", { sessionId }).catch(() => {});
-    const loadHistory = () => {
-      const seq = ++fetchSeqRef.current;
-      invoke<ChatMessage[]>("get_chat_messages_cmd")
-        .then((hist) => {
-          if (seq !== fetchSeqRef.current) return;
-          if (Array.isArray(hist)) {
-            hist.forEach((m) => seenIdsRef.current.add(m.id));
-            setMessages(hist);
-          }
-        })
-        .catch((err) => setError(`History load failed: ${String(err)}`));
-    };
-    loadHistory();
-    const timer = window.setInterval(loadHistory, 1500);
-
-    let unlistenIncoming: (() => void) | undefined;
-    listen<ChatMessage>("chat-message", (event) => {
-      const msg = event.payload;
-      if (!msg?.id || seenIdsRef.current.has(msg.id)) return;
-      seenIdsRef.current.add(msg.id);
-      setMessages((prev) => [...prev, msg]);
-      emit("deskstream://chat-read", { sessionId }).catch(() => {});
-    }).then((fn) => {
-      unlistenIncoming = fn;
-    });
-
-    return () => {
-      window.clearInterval(timer);
-      unlistenIncoming?.();
-    };
-  }, [sessionId]);
 
   const handleDragMouseDown = async (e: React.MouseEvent) => {
     if (e.button !== 0) return;
@@ -93,15 +46,12 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
         setSending(false);
         return;
       }
-      const sent = await invoke<ChatMessage>("send_chat_message_cmd", {
+      const sent = await invoke<ChatMessageItem>("send_chat_message_cmd", {
         senderId: localDeviceId,
         text: trimmed,
         authorized: true,
       });
-      if (sent?.id && !seenIdsRef.current.has(sent.id)) {
-        seenIdsRef.current.add(sent.id);
-        setMessages((prev) => [...prev, { ...sent, direction: "outgoing" }]);
-      }
+      appendSent(sent);
       setInput("");
     } catch (err) {
       setError(`Send failed: ${String(err)}`);

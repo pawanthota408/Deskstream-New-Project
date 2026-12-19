@@ -6,6 +6,7 @@ import "./styles/deskstream-ui.css";
 import { RemoteSessionWindow } from "./components/RemoteSessionWindow";
 import { ChatWindow } from "./components/ChatWindow";
 import { ChatBubbleWindow } from "./components/ChatBubbleWindow";
+import { FileTransferWindow } from "./components/FileTransferWindow";
 
 class SessionErrorBoundary extends React.Component<
   { children: React.ReactNode },
@@ -86,6 +87,8 @@ ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
           localDeviceId={resolvedLocalId}
           remoteDeviceId={resolvedRemoteId}
         />
+      ) : mode === "file-transfer" ? (
+        <FileTransferWindow remoteDeviceId={resolvedRemoteId} />
       ) : (
         <RemoteSessionWindow
           sessionId={sessionId}

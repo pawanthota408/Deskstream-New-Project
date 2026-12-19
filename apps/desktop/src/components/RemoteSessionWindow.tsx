@@ -118,9 +118,9 @@ export const RemoteSessionWindow: React.FC<RemoteSessionWindowProps> = ({
                   },
                 ],
           );
-          if (role === "host") {
-            toggleHostExpanded(true);
-          }
+          invoke("open_file_transfer_window_cmd", {
+            remoteId: p.sender_id || remoteDeviceId || remoteDeviceName,
+          }).catch(() => {});
         }
       }).then((fn) => {
         unlistenOffer = fn;

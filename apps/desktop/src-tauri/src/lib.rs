@@ -86,7 +86,9 @@ pub fn run() {
             commands::features::open_chat_window_cmd,
             commands::features::close_chat_window_cmd,
             commands::features::open_chat_bubble_cmd,
-            commands::features::close_chat_bubble_cmd
+            commands::features::close_chat_bubble_cmd,
+            commands::features::open_file_transfer_window_cmd,
+            commands::features::close_file_transfer_window_cmd
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
