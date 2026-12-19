@@ -738,6 +738,13 @@ pub async fn open_file_transfer_window_cmd(
         "window.__DESKSTREAM_SESSION__ = {{ mode: \"file-transfer\", remoteId: {:?} }};",
         remote_id.unwrap_or_default(),
     );
+    crate::core::diag_log::log_diag(
+        "",
+        "",
+        "file_transfer",
+        "file_popup_open_begin",
+        "window=remote-file-transfer",
+    );
     tauri::WebviewWindowBuilder::new(
         &app,
         "remote-file-transfer",
