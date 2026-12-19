@@ -39,6 +39,39 @@ export const FileTransferWindow: React.FC<FileTransferWindowProps> = ({
     let unlistenOffer: (() => void) | undefined;
     let unlistenUpdate: (() => void) | undefined;
 
+    invoke<TransferInfo[]>("list_file_transfers_cmd")
+      .then((list) => {
+        if (!Array.isArray(list)) return;
+        const pending = list.filter((t) => {
+          const s = (t.status || "").toLowerCase();
+          return (
+            t.direction === "incoming" &&
+            (s === "waitingforacceptance" ||
+              s === "waiting_for_acceptance" ||
+              s === "pending" ||
+              s === "offered" ||
+              s === "waitingforreceiver")
+          );
+        });
+        if (pending.length > 0) {
+          setOffers((prev) => {
+            const next = [...prev];
+            for (const p of pending) {
+              if (!next.some((o) => o.id === p.transfer_id)) {
+                next.push({
+                  id: p.transfer_id,
+                  senderId: remoteDeviceId || "Remote Peer",
+                  fileName: p.file_name,
+                  fileSize: p.total_bytes,
+                });
+              }
+            }
+            return next;
+          });
+        }
+      })
+      .catch(() => {});
+
     listen<{
       id: string;
       sender_id?: string;
