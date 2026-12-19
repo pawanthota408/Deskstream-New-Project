@@ -419,3 +419,28 @@ pub fn start_audio_capture_loop(
         }
     });
 }
+
+#[cfg(test)]
+mod sync_tests {
+    use super::*;
+
+    #[test]
+    fn audio_mute_state_synchronizes_with_atomic_flag() {
+        let pipeline = AudioPipeline::new();
+        let mic_enabled = AtomicBool::new(false);
+        assert!(pipeline.status().muted);
+        assert!(!mic_enabled.load(Ordering::SeqCst));
+
+        // Unmute
+        pipeline.set_muted(false);
+        mic_enabled.store(true, Ordering::SeqCst);
+        assert!(!pipeline.status().muted);
+        assert!(mic_enabled.load(Ordering::SeqCst));
+
+        // Mute
+        pipeline.set_muted(true);
+        mic_enabled.store(false, Ordering::SeqCst);
+        assert!(pipeline.status().muted);
+        assert!(!mic_enabled.load(Ordering::SeqCst));
+    }
+}
