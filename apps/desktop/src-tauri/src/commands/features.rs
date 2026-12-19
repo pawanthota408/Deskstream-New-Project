@@ -54,8 +54,22 @@ pub fn set_mic_permission_cmd(state: State<'_, FeatureState>, granted: bool) -> 
 }
 
 #[tauri::command]
-pub fn set_mic_muted_cmd(state: State<'_, FeatureState>, muted: bool) -> AudioStatus {
+pub fn set_mic_muted_cmd(
+    state: State<'_, FeatureState>,
+    media: State<'_, Arc<ActiveMediaState>>,
+    muted: bool,
+) -> AudioStatus {
     state.audio.set_muted(muted);
+    media
+        .mic_enabled
+        .store(!muted, std::sync::atomic::Ordering::SeqCst);
+    crate::core::diag_log::log_diag(
+        "",
+        "",
+        "audio",
+        "set_mic_muted_cmd",
+        &format!("muted={} mic_enabled={}", muted, !muted),
+    );
     state.audio.status()
 }
 
