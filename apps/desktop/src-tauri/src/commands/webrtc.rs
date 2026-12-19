@@ -426,6 +426,11 @@ pub async fn start_webrtc_session_cmd(
     session_id: String,
     role: String,
 ) -> Result<MediaDiagnostics, String> {
+    {
+        use tauri::Manager;
+        let features = app.state::<crate::commands::features::FeatureState>();
+        features.chat.clear();
+    }
     crate::core::diag_log::log_diag(
         &session_id,
         &role,
@@ -1074,9 +1079,15 @@ pub async fn handle_webrtc_signal_cmd(
 
 #[tauri::command]
 pub async fn stop_webrtc_session_cmd(
+    app: tauri::AppHandle,
     state: State<'_, Arc<ActiveMediaState>>,
     frame_store: State<'_, Arc<LatestFrameStore>>,
 ) -> Result<MediaDiagnostics, String> {
+    {
+        use tauri::Manager;
+        let features = app.state::<crate::commands::features::FeatureState>();
+        features.chat.clear();
+    }
     if let Ok(mut sf) = state.stop_flag.lock() {
         if let Some(stop) = sf.take() {
             stop.store(true, Ordering::SeqCst);

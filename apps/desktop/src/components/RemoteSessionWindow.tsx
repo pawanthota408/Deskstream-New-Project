@@ -420,24 +420,6 @@ export const RemoteSessionWindow: React.FC<RemoteSessionWindowProps> = ({
         </button>
         <button
           type="button"
-          disabled
-          title="Camera streaming not yet implemented"
-          style={{
-            textAlign: "left",
-            background: "#1E293B",
-            color: "#94A3B8",
-            border: "1px solid rgba(148,163,184,0.18)",
-            borderRadius: 6,
-            padding: "8px 12px",
-            fontSize: 13,
-            fontWeight: 500,
-            cursor: "not-allowed",
-          }}
-        >
-          Camera (Coming Soon)
-        </button>
-        <button
-          type="button"
           onClick={() => invoke("request_reverse_share_cmd").catch(() => {})}
           style={{
             textAlign: "left",
@@ -960,29 +942,6 @@ export const RemoteSessionWindow: React.FC<RemoteSessionWindowProps> = ({
               <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
               <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
               <line x1="12" y1="19" x2="12" y2="23" />
-            </svg>
-          </button>
-          <button
-            type="button"
-            disabled
-            title="Camera (not yet enabled)"
-            aria-label="Camera (not yet enabled)"
-            style={{
-              width: 40,
-              height: 40,
-              borderRadius: "50%",
-              background: "rgba(255,255,255,0.06)",
-              color: "#64748b",
-              border: "none",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              cursor: "not-allowed",
-            }}
-          >
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <polygon points="23 7 16 12 23 17 23 7" />
-              <rect x="1" y="5" width="15" height="14" rx="2" ry="2" />
             </svg>
           </button>
           <select
