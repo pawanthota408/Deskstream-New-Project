@@ -419,4 +419,22 @@ mod tests {
         ident_store.clear();
         assert_eq!(ident_store.list().len(), 0);
     }
+
+    #[test]
+    fn two_windows_non_destructive_chat_snapshot() {
+        let store = ChatStore::new();
+        for i in 0..5 {
+            store.record_incoming(
+                format!("snap-{i}"),
+                "444555666".to_string(),
+                format!("msg-{i}"),
+                3000 + i as u64,
+            );
+        }
+        let remote_session_snap = store.list();
+        let remote_chat_snap = store.list();
+        assert_eq!(remote_session_snap.len(), 5);
+        assert_eq!(remote_chat_snap.len(), 5);
+        assert_eq!(remote_session_snap[4].id, remote_chat_snap[4].id);
+    }
 }

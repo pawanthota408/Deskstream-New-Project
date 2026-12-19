@@ -1627,7 +1627,7 @@ export function App() {
           </span>
         </div>
 
-        <span>Deskstream V64.12.5.4 — Chat Sync & File Save</span>
+        <span>Deskstream V64.12.5.5 — Runtime Chat & File Recovery</span>
       </footer>
     </div>
   );

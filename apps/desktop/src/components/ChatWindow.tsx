@@ -32,6 +32,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   const [error, setError] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
   const seenIdsRef = useRef<Set<string>>(new Set());
+  const fetchSeqRef = useRef(0);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -40,8 +41,10 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   useEffect(() => {
     emit("deskstream://chat-read", { sessionId }).catch(() => {});
     const loadHistory = () => {
+      const seq = ++fetchSeqRef.current;
       invoke<ChatMessage[]>("get_chat_messages_cmd")
         .then((hist) => {
+          if (seq !== fetchSeqRef.current) return;
           if (Array.isArray(hist)) {
             hist.forEach((m) => seenIdsRef.current.add(m.id));
             setMessages(hist);

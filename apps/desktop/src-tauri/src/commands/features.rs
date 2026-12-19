@@ -102,12 +102,30 @@ pub async fn send_chat_message_cmd(
         .map_err(|e| format!("DataChannel send failed: {e}"))?;
     state.chat.mark_status(&msg.id, DeliveryStatus::Sent);
     msg.status = DeliveryStatus::Sent;
+    crate::core::diag_log::log_diag(
+        "",
+        "",
+        "chat",
+        "send_chat_message_cmd",
+        &format!("id={} sender={} status=sent", msg.id, sender_id),
+    );
     Ok(msg)
 }
 
 #[tauri::command]
-pub fn get_chat_messages_cmd(state: State<'_, FeatureState>) -> Vec<ChatMessage> {
-    state.chat.list()
+pub fn get_chat_messages_cmd(
+    window: tauri::WebviewWindow,
+    state: State<'_, FeatureState>,
+) -> Vec<ChatMessage> {
+    let msgs = state.chat.list();
+    crate::core::diag_log::log_diag(
+        "",
+        "",
+        "chat",
+        "get_chat_messages_cmd",
+        &format!("window={} count={}", window.label(), msgs.len()),
+    );
+    msgs
 }
 
 #[tauri::command]
@@ -194,6 +212,34 @@ pub async fn respond_file_transfer_cmd(
 ) -> Result<(), String> {
     use crate::webrtc::file_transfer::FileWirePacket;
     use tauri::Emitter;
+    if accept {
+        let has_dest = save_path
+            .as_deref()
+            .map(|p| !p.trim().is_empty())
+            .unwrap_or(false);
+        if !has_dest {
+            crate::core::diag_log::log_diag(
+                "",
+                "",
+                "file_transfer",
+                "respond_file_transfer_cmd",
+                &format!("transfer_id={transfer_id} accept=true rejected=missing_save_path"),
+            );
+            return Err("Receiver-selected destination path is required".to_string());
+        }
+    }
+    crate::core::diag_log::log_diag(
+        "",
+        "",
+        "file_transfer",
+        "respond_file_transfer_cmd",
+        &format!(
+            "transfer_id={} accept={} has_save_path={}",
+            transfer_id,
+            accept,
+            save_path.as_deref().map(|p| !p.trim().is_empty()).unwrap_or(false)
+        ),
+    );
 
     if accept {
         let Some(ref p) = save_path else {
