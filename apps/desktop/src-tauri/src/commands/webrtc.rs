@@ -505,8 +505,49 @@ pub async fn start_webrtc_session_cmd(
             dc.on_message(Box::new(move |msg| {
                 let app_c = app_h.clone();
                 Box::pin(async move {
-                    if let Ok(text) = std::str::from_utf8(&msg.data) {
-                        if let Ok(val) = serde_json::from_str::<serde_json::Value>(text) {
+                    crate::core::diag_log::log_diag(
+                        "",
+                        "host",
+                        "chat_dc",
+                        "dc_callback_enter",
+                        &format!("len={}", msg.data.len()),
+                    );
+                    let text = match std::str::from_utf8(&msg.data) {
+                        Ok(t) => t,
+                        Err(_) => {
+                            crate::core::diag_log::log_diag(
+                                "",
+                                "host",
+                                "chat_dc",
+                                "dc_utf8_failed",
+                                &format!("len={}", msg.data.len()),
+                            );
+                            return;
+                        }
+                    };
+                    let val = match serde_json::from_str::<serde_json::Value>(text) {
+                        Ok(v) => v,
+                        Err(_) => {
+                            crate::core::diag_log::log_diag(
+                                "",
+                                "host",
+                                "chat_dc",
+                                "dc_json_failed",
+                                &format!("len={}", text.len()),
+                            );
+                            return;
+                        }
+                    };
+                    let msg_type = val.get("type").and_then(|v| v.as_str()).unwrap_or("");
+                    crate::core::diag_log::log_diag(
+                        "",
+                        "host",
+                        "chat_dc",
+                        "dc_message_type",
+                        &format!("type={msg_type}"),
+                    );
+                    {
+                        {
                             if val.get("type").and_then(|v| v.as_str()) == Some("input.event") {
                                 if let Some(ev_val) = val.get("event") {
                                     if let Ok(ev) =
