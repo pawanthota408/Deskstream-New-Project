@@ -522,6 +522,16 @@ pub async fn start_webrtc_session_cmd(
                                 }
                             } else if val.get("type").and_then(|v| v.as_str()) == Some("chat.msg") {
                                 use tauri::{Emitter, Manager};
+                                crate::core::diag_log::log_diag(
+                                    "",
+                                    "host",
+                                    "chat",
+                                    "chat_receive_raw",
+                                    &format!(
+                                        "id={}",
+                                        val.get("id").and_then(|v| v.as_str()).unwrap_or("")
+                                    ),
+                                );
                                 if let (Some(mid), Some(text)) = (
                                     val.get("id").and_then(|v| v.as_str()),
                                     val.get("text").and_then(|v| v.as_str()),
@@ -540,9 +550,21 @@ pub async fn start_webrtc_session_cmd(
                                         .unwrap_or(0);
                                     features.chat.record_incoming(
                                         mid.to_string(),
-                                        sender,
+                                        sender.clone(),
                                         text.to_string(),
                                         ts,
+                                    );
+                                    crate::core::diag_log::log_diag(
+                                        "",
+                                        "host",
+                                        "chat",
+                                        "chat_store_inserted",
+                                        &format!(
+                                            "id={} sender={} count={}",
+                                            mid,
+                                            sender,
+                                            features.chat.list().len()
+                                        ),
                                     );
                                     let ack = serde_json::json!({
                                         "type": "chat.ack",
@@ -762,6 +784,13 @@ pub async fn start_webrtc_session_cmd(
                                             == Some("chat.msg")
                                         {
                                             use tauri::{Emitter, Manager};
+                                            crate::core::diag_log::log_diag(
+                                                "",
+                                                "viewer",
+                                                "chat",
+                                                "chat_receive_raw",
+                                                &format!("id={}", val.get("id").and_then(|v| v.as_str()).unwrap_or("")),
+                                            );
                                             if let (Some(mid), Some(text)) = (
                                                 val.get("id").and_then(|v| v.as_str()),
                                                 val.get("text").and_then(|v| v.as_str()),
@@ -780,9 +809,16 @@ pub async fn start_webrtc_session_cmd(
                                                     .unwrap_or(0);
                                                 features.chat.record_incoming(
                                                     mid.to_string(),
-                                                    sender,
+                                                    sender.clone(),
                                                     text.to_string(),
                                                     ts,
+                                                );
+                                                crate::core::diag_log::log_diag(
+                                                    "",
+                                                    "viewer",
+                                                    "chat",
+                                                    "chat_store_inserted",
+                                                    &format!("id={} sender={} count={}", mid, sender, features.chat.list().len()),
                                                 );
                                                 let ack = serde_json::json!({
                                                     "type": "chat.ack",
