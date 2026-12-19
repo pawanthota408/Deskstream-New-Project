@@ -1627,7 +1627,7 @@ export function App() {
           </span>
         </div>
 
-        <span>Deskstream V64.12.5.6 — Independent File Popup & Chat Sync</span>
+        <span>Deskstream V64.12.6 — Diagnostic Recovery</span>
       </footer>
     </div>
   );
