@@ -302,7 +302,7 @@ impl PeerSession {
                                         }
                                         Err(_) => {
                                             wait_for_idr = true;
-                                            if last_pli_sent.elapsed() >= std::time::Duration::from_millis(500) {
+                                            if last_pli_sent.elapsed() >= std::time::Duration::from_millis(150) {
                                                 let pli = webrtc::rtcp::payload_feedbacks::picture_loss_indication::PictureLossIndication {
                                                     sender_ssrc: 0,
                                                     media_ssrc: track.ssrc(),
@@ -460,13 +460,11 @@ impl PeerSession {
                         hash ^= v;
                         hash = hash.wrapping_mul(0x100000001b3);
                     }
-                    if prev_hash == Some(hash) && skipped_streak < fps.max(1) * 2 {
+                    if prev_hash == Some(hash) && skipped_streak < 2 {
                         skipped_streak += 1;
                         let now = std::time::Instant::now();
                         if next_deadline > now {
-                            std::thread::sleep(
-                                (next_deadline - now).min(Duration::from_millis(16)),
-                            );
+                            std::thread::sleep((next_deadline - now).min(Duration::from_millis(4)));
                         }
                         next_deadline = std::time::Instant::now() + frame_dur;
                         continue;
@@ -501,7 +499,7 @@ impl PeerSession {
                         }
                     }
                 } else {
-                    std::thread::sleep(Duration::from_millis(5));
+                    std::thread::sleep(Duration::from_millis(2));
                 }
             }
             worker.stop();
