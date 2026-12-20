@@ -409,7 +409,6 @@ pub async fn run_webrtc_prototype_cmd(
     video_frames: Option<u32>,
 ) -> Result<WebRtcPrototypeReport, String> {
     let config = WebRtcNetworkConfig::default();
-    crate::core::video_diag::start_reporter(&session_id);
     run_webrtc_prototype(
         config,
         binary_size_bytes.unwrap_or(256 * 1024),
