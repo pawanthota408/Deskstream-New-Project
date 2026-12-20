@@ -94,7 +94,6 @@ export function RemoteViewport({ active, fitMode, paused, canControl = false, re
     let cachedImgData: ImageData | null = null;
     let localRendered = 0;
     let lastUiSync = performance.now();
-    let gotNewFrame = false;
     // Per-second render diagnostics, flushed to the backend (video_diag.rs) -> deskstream-diag.log
     let dg = { frames: 0, ipc: 0, copy: 0, put: 0, polls: 0, empty: 0, raf: 0 };
     let lastDiagFlush = performance.now();
@@ -119,7 +118,6 @@ export function RemoteViewport({ active, fitMode, paused, canControl = false, re
       }
       if (!inFlight) {
         inFlight = true;
-        gotNewFrame = false;
         const ipcStart = performance.now();
         invoke<ArrayBuffer | Uint8Array | number[]>("get_latest_remote_frame_cmd", { lastSeq: lastSeqRef.current })
           .then((raw) => {
@@ -190,7 +188,6 @@ export function RemoteViewport({ active, fitMode, paused, canControl = false, re
             dg.ipc += ipcMs;
             dg.frames += 1;
             lastSeqRef.current = seq;
-            gotNewFrame = true;
             localRendered += 1;
             const now = performance.now();
             if (now - lastUiSync >= 500) {
@@ -205,12 +202,13 @@ export function RemoteViewport({ active, fitMode, paused, canControl = false, re
           })
           .finally(() => {
             inFlight = false;
-            if (!cancelled && gotNewFrame) {
-              queueMicrotask(tick);
+            if (!cancelled) {
+              rafId = requestAnimationFrame(tick);
             }
           });
+      } else {
+        rafId = requestAnimationFrame(tick);
       }
-      rafId = requestAnimationFrame(tick);
     };
 
     rafId = requestAnimationFrame(tick);
