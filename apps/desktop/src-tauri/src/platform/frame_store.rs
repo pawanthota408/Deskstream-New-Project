@@ -70,6 +70,52 @@ impl LatestFrameStore {
     }
 }
 
+pub fn nv12_to_rgba_cropped_max_width(
+    nv12: &[u8],
+    coded_w: usize,
+    coded_h: usize,
+    vis_w: usize,
+    vis_h: usize,
+    max_w: usize,
+) -> (Vec<u8>, u32, u32) {
+    if vis_w <= max_w || max_w == 0 || vis_w == 0 || vis_h == 0 {
+        return (
+            nv12_to_rgba_cropped(nv12, coded_w, coded_h, vis_w, vis_h),
+            vis_w as u32,
+            vis_h as u32,
+        );
+    }
+    let out_w = (max_w & !1).max(2);
+    let out_h = (((vis_h as u64 * out_w as u64) / vis_w as u64) as usize & !1).max(2);
+    let y_size = coded_w * coded_h;
+    let out_len = out_w * out_h * 4;
+    if nv12.len() < y_size + (coded_w / 2) * (coded_h / 2) * 2 {
+        return (vec![255u8; out_len], out_w as u32, out_h as u32);
+    }
+    let mut rgba = vec![0u8; out_len];
+    let (y_plane, uv_plane) = nv12.split_at(y_size);
+    let x_map: Vec<usize> = (0..out_w).map(|ox| (ox * vis_w) / out_w).collect();
+    for oy in 0..out_h {
+        let sy = (oy * vis_h) / out_h;
+        let y_row = &y_plane[sy * coded_w..sy * coded_w + vis_w];
+        let uv_row = &uv_plane[(sy / 2) * coded_w..];
+        let out_row = &mut rgba[oy * out_w * 4..(oy + 1) * out_w * 4];
+        for (ox, &sx) in x_map.iter().enumerate() {
+            let y = y_row[sx] as i32 - 16;
+            let uv_idx = sx & !1;
+            let u = uv_row[uv_idx] as i32 - 128;
+            let v = uv_row[uv_idx + 1] as i32 - 128;
+            let c = 298 * y;
+            let o = ox * 4;
+            out_row[o] = ((c + 409 * v + 128) >> 8).clamp(0, 255) as u8;
+            out_row[o + 1] = ((c - 100 * u - 208 * v + 128) >> 8).clamp(0, 255) as u8;
+            out_row[o + 2] = ((c + 516 * u + 128) >> 8).clamp(0, 255) as u8;
+            out_row[o + 3] = 255;
+        }
+    }
+    (rgba, out_w as u32, out_h as u32)
+}
+
 pub fn nv12_to_rgba(nv12: &[u8], width: usize, height: usize) -> Vec<u8> {
     nv12_to_rgba_cropped(nv12, width, height, width, height)
 }

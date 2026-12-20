@@ -339,19 +339,20 @@ impl PeerSession {
                                         if cancel.load(Ordering::Relaxed) {
                                             break;
                                         }
-                                        let rgba =
-                                            crate::platform::frame_store::nv12_to_rgba_cropped(
+                                        let (rgba, disp_w, disp_h) =
+                                            crate::platform::frame_store::nv12_to_rgba_cropped_max_width(
                                                 &nv12,
                                                 out_w as usize,
                                                 out_h as usize,
                                                 vis_w as usize,
                                                 vis_h as usize,
+                                                1280,
                                             );
                                         let seq = seq_counter.fetch_add(1, Ordering::Relaxed);
                                         frame_store.store_frame(DecodedRgbaFrame {
                                             seq,
-                                            width: vis_w,
-                                            height: vis_h,
+                                            width: disp_w,
+                                            height: disp_h,
                                             rgba,
                                         });
                                         if let Some(ref c) = counters_dec {
