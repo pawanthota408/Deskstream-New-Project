@@ -100,15 +100,9 @@ class MainActivity : ComponentActivity() {
                         AppDestination.SPLASH -> {
                             SplashScreen(
                                 onSplashFinished = {
-                                    // Skip login only if authenticated AND persistent credentials exist for auto-reauth
-                                    currentDestination = if (sessionManager.isLoggedIn && !sessionManager.savedPassword.isNullOrBlank()) {
-                                        AppDestination.HOME
-                                    } else {
-                                        // Clear stale session so user gets fresh authentication and saves credentials
-                                        sessionManager.clearSession()
-                                        ApiClient.clearSession()
-                                        AppDestination.LOGIN
-                                    }
+                                    // Connect directly to Home using the DeskStream signaling identity
+                                    // without requiring the legacy PHP database login.
+                                    currentDestination = AppDestination.HOME
                                 }
                             )
                         }
