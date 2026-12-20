@@ -95,14 +95,36 @@ export function RemoteViewport({ active, fitMode, paused, canControl = false, re
     let localRendered = 0;
     let lastUiSync = performance.now();
     let gotNewFrame = false;
+    // Per-second render diagnostics, flushed to the backend (video_diag.rs) -> deskstream-diag.log
+    let dg = { frames: 0, ipc: 0, copy: 0, put: 0, polls: 0, empty: 0, raf: 0 };
+    let lastDiagFlush = performance.now();
 
     const tick = () => {
       if (cancelled) return;
+      dg.raf += 1;
+      const tickNow = performance.now();
+      if (tickNow - lastDiagFlush >= 1000) {
+        lastDiagFlush = tickNow;
+        const snap = dg;
+        dg = { frames: 0, ipc: 0, copy: 0, put: 0, polls: 0, empty: 0, raf: 0 };
+        invoke("report_viewer_render_stats_cmd", {
+          frames: snap.frames,
+          ipcMsSum: snap.ipc,
+          copyMsSum: snap.copy,
+          putMsSum: snap.put,
+          polls: snap.polls,
+          emptyPolls: snap.empty,
+          rafTicks: snap.raf,
+        }).catch(() => {});
+      }
       if (!inFlight) {
         inFlight = true;
         gotNewFrame = false;
+        const ipcStart = performance.now();
         invoke<ArrayBuffer | Uint8Array | number[]>("get_latest_remote_frame_cmd", { lastSeq: lastSeqRef.current })
           .then((raw) => {
+            dg.polls += 1;
+            const ipcMs = performance.now() - ipcStart;
             if (cancelled || !raw) return;
             const buf =
               raw instanceof ArrayBuffer
@@ -118,7 +140,10 @@ export function RemoteViewport({ active, fitMode, paused, canControl = false, re
               setResolution(`Unsupported IPC type: ${typeof raw} (${Object.prototype.toString.call(raw)})`);
               return;
             }
-            if (buf.byteLength === 0) return;
+            if (buf.byteLength === 0) {
+              dg.empty += 1;
+              return;
+            }
             if (buf.byteLength < 16) {
               setResolution(`Frame header too short: ${buf.byteLength} bytes`);
               return;
@@ -154,9 +179,16 @@ export function RemoteViewport({ active, fitMode, paused, canControl = false, re
             if (!cachedImgData || cachedImgData.width !== width || cachedImgData.height !== height) {
               cachedImgData = cachedCtx.createImageData(width, height);
             }
+            const copyStart = performance.now();
             const pixels = new Uint8ClampedArray(buf as ArrayBuffer, 16, width * height * 4);
             cachedImgData.data.set(pixels);
+            const putStart = performance.now();
             cachedCtx.putImageData(cachedImgData, 0, 0);
+            const putEnd = performance.now();
+            dg.copy += putStart - copyStart;
+            dg.put += putEnd - putStart;
+            dg.ipc += ipcMs;
+            dg.frames += 1;
             lastSeqRef.current = seq;
             gotNewFrame = true;
             localRendered += 1;

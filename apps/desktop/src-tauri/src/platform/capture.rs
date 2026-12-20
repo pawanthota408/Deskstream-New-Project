@@ -615,24 +615,37 @@ impl ContinuousCaptureWorker {
             let mut dxgi = match DxgiCaptureSession::new() {
                 Ok(s) => {
                     tracing::info!("Capture backend active: DXGI Desktop Duplication");
+                    crate::core::video_diag::vd()
+                        .capture_backend
+                        .store(1, Ordering::Relaxed);
                     Some(s)
                 }
                 Err(err) => {
                     tracing::warn!(
                         "DXGI Desktop Duplication unavailable ({err}); falling back to GDI"
                     );
+                    crate::core::video_diag::vd()
+                        .capture_backend
+                        .store(2, Ordering::Relaxed);
                     None
                 }
             };
             let mut gdi = GdiCaptureSession::new();
             while r.load(Ordering::Relaxed) {
                 if !p.load(Ordering::Relaxed) {
+                    let vdg = crate::core::video_diag::vd();
+                    let cap_t = std::time::Instant::now();
                     let captured = if let Some(ref mut d) = dxgi {
                         match d.capture_into(interval.as_millis().max(1) as u32) {
                             Ok(Some(frame)) => Some(frame),
-                            Ok(None) => None,
+                            Ok(None) => {
+                                vdg.cap_timeouts.fetch_add(1, Ordering::Relaxed);
+                                None
+                            }
                             Err(err) => {
                                 tracing::warn!("DXGI capture error ({err}); falling back to GDI");
+                                vdg.cap_dxgi_fallbacks.fetch_add(1, Ordering::Relaxed);
+                                vdg.capture_backend.store(2, Ordering::Relaxed);
                                 dxgi = None;
                                 gdi.capture_into().ok()
                             }
@@ -641,6 +654,8 @@ impl ContinuousCaptureWorker {
                         gdi.capture_into().ok()
                     };
                     if let Some(frame) = captured {
+                        vdg.cap_frames.fetch_add(1, Ordering::Relaxed);
+                        crate::core::video_diag::add_us(&vdg.cap_us, cap_t);
                         if let Ok(mut guard) = q.lock() {
                             guard.push(frame);
                         }

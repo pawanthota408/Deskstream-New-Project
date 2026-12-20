@@ -409,6 +409,7 @@ pub async fn run_webrtc_prototype_cmd(
     video_frames: Option<u32>,
 ) -> Result<WebRtcPrototypeReport, String> {
     let config = WebRtcNetworkConfig::default();
+    crate::core::video_diag::start_reporter(&session_id);
     run_webrtc_prototype(
         config,
         binary_size_bytes.unwrap_or(256 * 1024),
@@ -439,6 +440,7 @@ pub async fn start_webrtc_session_cmd(
         "initializing PeerSession",
     );
     let config = WebRtcNetworkConfig::default();
+    crate::core::video_diag::start_reporter(&session_id);
     let peer = Arc::new(PeerSession::new(session_id.clone(), &config).await?);
     let stop = Arc::new(AtomicBool::new(false));
     state.counters.captured.store(0, Ordering::Relaxed);

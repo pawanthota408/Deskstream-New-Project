@@ -24,8 +24,14 @@ pub fn get_latest_remote_frame_cmd(
     state: State<'_, Arc<LatestFrameStore>>,
     media: State<'_, Arc<ActiveMediaState>>,
 ) -> Response {
+    use crate::core::video_diag::{add_us, vd};
+    let d = vd();
+    d.ipc_polls.fetch_add(1, Ordering::Relaxed);
+    let t = std::time::Instant::now();
     match state.take_if_newer(last_seq) {
         Some(bytes) => {
+            add_us(&d.ipc_take_us, t);
+            d.ipc_hits.fetch_add(1, Ordering::Relaxed);
             media.counters.rendered.fetch_add(1, Ordering::Relaxed);
             Response::new(bytes)
         }

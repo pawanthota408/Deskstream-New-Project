@@ -42,6 +42,7 @@ pub fn run() {
             commands::capture::list_monitors_cmd,
             commands::capture::get_quality_profiles_cmd,
             commands::capture::get_latest_remote_frame_cmd,
+            core::video_diag::report_viewer_render_stats_cmd,
             commands::health::health_check,
             commands::network::get_network_config_cmd,
             commands::network::update_network_config_cmd,

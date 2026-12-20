@@ -131,15 +131,8 @@ pub fn get_chat_messages_cmd(
     window: tauri::WebviewWindow,
     state: State<'_, FeatureState>,
 ) -> Vec<ChatMessage> {
-    let msgs = state.chat.list();
-    crate::core::diag_log::log_diag(
-        "",
-        "",
-        "chat",
-        "get_chat_messages_cmd",
-        &format!("window={} count={}", window.label(), msgs.len()),
-    );
-    msgs
+    let _ = &window; // per-poll disk logging removed (was 2 writes/s of log noise)
+    state.chat.list()
 }
 
 #[tauri::command]

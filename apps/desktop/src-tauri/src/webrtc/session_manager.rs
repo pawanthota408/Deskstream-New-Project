@@ -279,12 +279,18 @@ impl PeerSession {
                     while !cancel_rtp.load(Ordering::Relaxed) {
                         match track.read_rtp().await {
                             Ok((pkt, _)) => {
+                                let vdg = crate::core::video_diag::vd();
+                                vdg.rtp_recv.fetch_add(1, Ordering::Relaxed);
+                                vdg.rtp_recv_bytes
+                                    .fetch_add(pkt.payload.len() as u64, Ordering::Relaxed);
                                 if let Ok(Some(au)) = assembler.push_rtp_payload(
                                     &pkt.payload,
                                     pkt.header.timestamp,
                                     pkt.header.marker,
                                 ) {
+                                    vdg.au_assembled.fetch_add(1, Ordering::Relaxed);
                                     if wait_for_idr && !is_idr_access_unit(&au) {
+                                        vdg.au_dropped_wait_idr.fetch_add(1, Ordering::Relaxed);
                                         continue;
                                     }
                                     match tokio::time::timeout(
@@ -300,6 +306,7 @@ impl PeerSession {
                                             break;
                                         }
                                         Err(_) => {
+                                            vdg.au_send_timeouts.fetch_add(1, Ordering::Relaxed);
                                             wait_for_idr = true;
                                             if last_pli_sent.elapsed() >= std::time::Duration::from_millis(150) {
                                                 let pli = webrtc::rtcp::payload_feedbacks::picture_loss_indication::PictureLossIndication {
@@ -307,6 +314,7 @@ impl PeerSession {
                                                     media_ssrc: track.ssrc(),
                                                 };
                                                 let _ = peer_for_pli.write_rtcp(&[Box::new(pli)]).await;
+                                                vdg.pli_sent.fetch_add(1, Ordering::Relaxed);
                                                 last_pli_sent = std::time::Instant::now();
                                             }
                                         }
@@ -326,8 +334,18 @@ impl PeerSession {
                     while !cancel.load(Ordering::Relaxed) {
                         match au_rx.blocking_recv() {
                             Some(au) => {
-                                if let Ok(frames) = decoder.decode_h264(&au, idx) {
+                                let vdg = crate::core::video_diag::vd();
+                                vdg.dec_in.fetch_add(1, Ordering::Relaxed);
+                                let dec_t = std::time::Instant::now();
+                                let dec_res = decoder.decode_h264(&au, idx);
+                                crate::core::video_diag::add_us(&vdg.dec_us, dec_t);
+                                crate::core::video_diag::max_us(&vdg.dec_max_us, dec_t);
+                                if dec_res.is_err() {
+                                    vdg.dec_errors.fetch_add(1, Ordering::Relaxed);
+                                }
+                                if let Ok(frames) = dec_res {
                                     idx += 1;
+                                    vdg.dec_out.fetch_add(frames.len() as u64, Ordering::Relaxed);
                                     let (out_w, out_h) = decoder.output_dimensions();
                                     let vis_w = out_w;
                                     let vis_h = if out_w == 1920 && out_h == 1088 {
@@ -339,6 +357,7 @@ impl PeerSession {
                                         if cancel.load(Ordering::Relaxed) {
                                             break;
                                         }
+                                        let rgba_t = std::time::Instant::now();
                                         let (rgba, disp_w, disp_h) =
                                             crate::platform::frame_store::nv12_to_rgba_cropped_max_width(
                                                 &nv12,
@@ -348,6 +367,8 @@ impl PeerSession {
                                                 vis_h as usize,
                                                 1280,
                                             );
+                                        crate::core::video_diag::add_us(&vdg.rgba_us, rgba_t);
+                                        vdg.store_frames.fetch_add(1, Ordering::Relaxed);
                                         let seq = seq_counter.fetch_add(1, Ordering::Relaxed);
                                         frame_store.store_frame(DecodedRgbaFrame {
                                             seq,
@@ -454,12 +475,16 @@ impl PeerSession {
 
                     // Fast sparse-sample hash (step 256 bytes) to detect static screens cheaply
                     let mut hash: u64 = 0xcbf29ce484222325 ^ ((w as u64) << 32) ^ (h as u64);
+                    let hash_t = std::time::Instant::now();
+                    let vdg = crate::core::video_diag::vd();
                     for chunk in frame.bgra.chunks_exact(8).step_by(32) {
                         let v = u64::from_ne_bytes(chunk.try_into().unwrap());
                         hash ^= v;
                         hash = hash.wrapping_mul(0x100000001b3);
                     }
+                    crate::core::video_diag::add_us(&vdg.hash_us, hash_t);
                     if prev_hash == Some(hash) && skipped_streak < 2 {
+                        vdg.skipped_dup.fetch_add(1, Ordering::Relaxed);
                         skipped_streak += 1;
                         let now = std::time::Instant::now();
                         if next_deadline > now {
@@ -481,23 +506,41 @@ impl PeerSession {
                             .unwrap_or(false)
                         {
                             let _ = enc.force_keyframe();
+                            vdg.keyframes_forced.fetch_add(1, Ordering::Relaxed);
                         }
+                        let nv_t = std::time::Instant::now();
                         bgra_to_nv12_into(&frame.bgra, w as usize, h as usize, &mut nv12_buf);
-                        if let Ok(aus) = enc.encode_nv12(&nv12_buf, frame_idx) {
+                        crate::core::video_diag::add_us(&vdg.nv12_us, nv_t);
+                        let enc_t = std::time::Instant::now();
+                        let enc_res = enc.encode_nv12(&nv12_buf, frame_idx);
+                        crate::core::video_diag::add_us(&vdg.enc_us, enc_t);
+                        crate::core::video_diag::max_us(&vdg.enc_max_us, enc_t);
+                        if let Ok(aus) = enc_res {
                             frame_idx += 1;
                             if !aus.is_empty() {
+                                vdg.encoded_frames.fetch_add(1, Ordering::Relaxed);
                                 if let Some(ref c) = counters {
                                     c.encoded.fetch_add(1, Ordering::Relaxed);
                                 }
+                            } else {
+                                vdg.enc_empty_outputs.fetch_add(1, Ordering::Relaxed);
                             }
                             for au in aus {
+                                vdg.enc_bytes.fetch_add(au.len() as u64, Ordering::Relaxed);
+                                let tx_t = std::time::Instant::now();
                                 if rtp_tx.blocking_send(au).is_err() {
                                     break;
+                                }
+                                if tx_t.elapsed() > Duration::from_millis(2) {
+                                    vdg.rtp_queue_full_waits.fetch_add(1, Ordering::Relaxed);
                                 }
                             }
                         }
                     }
                 } else {
+                    crate::core::video_diag::vd()
+                        .pop_empty
+                        .fetch_add(1, Ordering::Relaxed);
                     std::thread::sleep(Duration::from_millis(2));
                 }
             }
