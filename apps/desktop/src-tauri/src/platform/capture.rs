@@ -570,25 +570,51 @@ pub fn bgra_to_nv12_into(bgra: &[u8], width: usize, height: usize, nv12: &mut Ve
         nv12.resize(required, 0);
     }
     let (y_plane, uv_plane) = nv12.split_at_mut(y_size);
+    let pair_rows = height / 2;
+    let pair_cols = width / 2;
+    let src_stride = width * 4;
 
-    for row in 0..height {
-        for col in 0..width {
-            let idx = (row * width + col) * 4;
-            let b = bgra[idx] as i32;
-            let g = bgra[idx + 1] as i32;
-            let r = bgra[idx + 2] as i32;
-            let y = ((66 * r + 129 * g + 25 * b + 128) >> 8) + 16;
-            y_plane[row * width + col] = y.clamp(0, 255) as u8;
+    // Fast branchless 2x2 block-paired loop (eliminates per-pixel modulo and bounds checks).
+    for ry in 0..pair_rows {
+        let row0 = ry * 2;
+        let row1 = row0 + 1;
+        let s0 = &bgra[row0 * src_stride..(row0 + 1) * src_stride];
+        let s1 = &bgra[row1 * src_stride..(row1 + 1) * src_stride];
+        let y0 = &mut y_plane[row0 * width..(row0 + 1) * width];
+        let y1 = &mut y_plane[row1 * width..(row1 + 1) * width];
+        let uv = &mut uv_plane[ry * pair_cols * 2..(ry + 1) * pair_cols * 2];
 
-            if row % 2 == 0 && col % 2 == 0 && (row + 1) < height && (col + 1) < width {
-                let u = ((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128;
-                let v = ((112 * r - 94 * g - 18 * b + 128) >> 8) + 128;
-                let uv_idx = (row / 2) * width + col;
-                if uv_idx + 1 < uv_plane.len() {
-                    uv_plane[uv_idx] = u.clamp(0, 255) as u8;
-                    uv_plane[uv_idx + 1] = v.clamp(0, 255) as u8;
-                }
-            }
+        for cx in 0..pair_cols {
+            let x0 = cx * 2;
+            let x1 = x0 + 1;
+            let i0 = x0 * 4;
+            let i1 = x1 * 4;
+
+            let b00 = s0[i0] as i32;
+            let g00 = s0[i0 + 1] as i32;
+            let r00 = s0[i0 + 2] as i32;
+            y0[x0] = (((66 * r00 + 129 * g00 + 25 * b00 + 128) >> 8) + 16).clamp(0, 255) as u8;
+
+            let b01 = s0[i1] as i32;
+            let g01 = s0[i1 + 1] as i32;
+            let r01 = s0[i1 + 2] as i32;
+            y0[x1] = (((66 * r01 + 129 * g01 + 25 * b01 + 128) >> 8) + 16).clamp(0, 255) as u8;
+
+            let b10 = s1[i0] as i32;
+            let g10 = s1[i0 + 1] as i32;
+            let r10 = s1[i0 + 2] as i32;
+            y1[x0] = (((66 * r10 + 129 * g10 + 25 * b10 + 128) >> 8) + 16).clamp(0, 255) as u8;
+
+            let b11 = s1[i1] as i32;
+            let g11 = s1[i1 + 1] as i32;
+            let r11 = s1[i1 + 2] as i32;
+            y1[x1] = (((66 * r11 + 129 * g11 + 25 * b11 + 128) >> 8) + 16).clamp(0, 255) as u8;
+
+            let u = ((-38 * r00 - 74 * g00 + 112 * b00 + 128) >> 8) + 128;
+            let v = ((112 * r00 - 94 * g00 - 18 * b00 + 128) >> 8) + 128;
+            let ui = cx * 2;
+            uv[ui] = u.clamp(0, 255) as u8;
+            uv[ui + 1] = v.clamp(0, 255) as u8;
         }
     }
 }
