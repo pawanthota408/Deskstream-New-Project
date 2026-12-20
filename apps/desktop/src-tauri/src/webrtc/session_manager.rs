@@ -443,6 +443,9 @@ impl PeerSession {
             while !cancel_rtp.load(Ordering::Relaxed) {
                 match rtp_rx.recv().await {
                     Some(au) => {
+                        let vdg = crate::core::video_diag::vd();
+                        let au_len = au.len() as u64;
+                        let ws_t = std::time::Instant::now();
                         let _ = track_rtp
                             .write_sample(&Sample {
                                 data: Bytes::from(au),
@@ -450,6 +453,9 @@ impl PeerSession {
                                 ..Default::default()
                             })
                             .await;
+                        crate::core::video_diag::add_us(&vdg.write_sample_us, ws_t);
+                        vdg.rtp_sent.fetch_add(1, Ordering::Relaxed);
+                        vdg.rtp_sent_bytes.fetch_add(au_len, Ordering::Relaxed);
                     }
                     None => break,
                 }
@@ -483,7 +489,11 @@ impl PeerSession {
                         hash = hash.wrapping_mul(0x100000001b3);
                     }
                     crate::core::video_diag::add_us(&vdg.hash_us, hash_t);
-                    if prev_hash == Some(hash) && skipped_streak < 2 {
+                    let need_idr = force_idr
+                        .as_ref()
+                        .map(|f| f.swap(false, Ordering::Relaxed))
+                        .unwrap_or(false);
+                    if !need_idr && prev_hash == Some(hash) && skipped_streak < 2 {
                         vdg.skipped_dup.fetch_add(1, Ordering::Relaxed);
                         skipped_streak += 1;
                         let now = std::time::Instant::now();
@@ -500,11 +510,7 @@ impl PeerSession {
                         encoder = MfH264Encoder::new(w, h, fps, bitrate_bps).ok();
                     }
                     if let Some(enc) = encoder.as_ref() {
-                        if force_idr
-                            .as_ref()
-                            .map(|f| f.swap(false, Ordering::Relaxed))
-                            .unwrap_or(false)
-                        {
+                        if need_idr {
                             let _ = enc.force_keyframe();
                             vdg.keyframes_forced.fetch_add(1, Ordering::Relaxed);
                         }

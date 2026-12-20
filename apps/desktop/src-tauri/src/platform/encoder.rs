@@ -76,9 +76,25 @@ impl MfH264Encoder {
                         "[MfH264Encoder] CODECAPI_AVEncMPVDefaultBPictureCount failed: {e:?}"
                     );
                 }
-                let gop_size = VARIANT::from(fps.max(1));
+                let gop_size = VARIANT::from(fps.max(1) * 10);
                 if let Err(e) = codec_api.SetValue(&CODECAPI_AVEncMPVGOPSize, &gop_size) {
                     eprintln!("[MfH264Encoder] CODECAPI_AVEncMPVGOPSize failed: {e:?}");
+                }
+                use windows::Win32::Media::MediaFoundation::{
+                    CODECAPI_AVEncCommonBufferSize, CODECAPI_AVEncCommonMeanBitRate,
+                    CODECAPI_AVEncCommonRateControlMode,
+                };
+                let rc_cbr = VARIANT::from(0u32); // eAVEncCommonRateControlMode_CBR
+                if let Err(e) = codec_api.SetValue(&CODECAPI_AVEncCommonRateControlMode, &rc_cbr) {
+                    eprintln!("[MfH264Encoder] CODECAPI_AVEncCommonRateControlMode failed: {e:?}");
+                }
+                let mean_br = VARIANT::from(bitrate_bps);
+                if let Err(e) = codec_api.SetValue(&CODECAPI_AVEncCommonMeanBitRate, &mean_br) {
+                    eprintln!("[MfH264Encoder] CODECAPI_AVEncCommonMeanBitRate failed: {e:?}");
+                }
+                let buf_bits = VARIANT::from((bitrate_bps / fps.max(1)).saturating_mul(3));
+                if let Err(e) = codec_api.SetValue(&CODECAPI_AVEncCommonBufferSize, &buf_bits) {
+                    eprintln!("[MfH264Encoder] CODECAPI_AVEncCommonBufferSize failed: {e:?}");
                 }
             }
 
