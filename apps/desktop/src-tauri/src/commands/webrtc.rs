@@ -801,7 +801,7 @@ pub async fn start_webrtc_session_cmd(
             track,
             stop.clone(),
             30,
-            6_000_000,
+            2_000_000,
             Some(Arc::clone(&state.counters)),
         );
         let offer = peer
