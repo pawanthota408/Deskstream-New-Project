@@ -94,11 +94,13 @@ export function RemoteViewport({ active, fitMode, paused, canControl = false, re
     let cachedImgData: ImageData | null = null;
     let localRendered = 0;
     let lastUiSync = performance.now();
+    let gotNewFrame = false;
 
     const tick = () => {
       if (cancelled) return;
       if (!inFlight) {
         inFlight = true;
+        gotNewFrame = false;
         invoke<ArrayBuffer | Uint8Array | number[]>("get_latest_remote_frame_cmd", { lastSeq: lastSeqRef.current })
           .then((raw) => {
             if (cancelled || !raw) return;
@@ -156,6 +158,7 @@ export function RemoteViewport({ active, fitMode, paused, canControl = false, re
             cachedImgData.data.set(pixels);
             cachedCtx.putImageData(cachedImgData, 0, 0);
             lastSeqRef.current = seq;
+            gotNewFrame = true;
             localRendered += 1;
             const now = performance.now();
             if (now - lastUiSync >= 500) {
@@ -170,6 +173,9 @@ export function RemoteViewport({ active, fitMode, paused, canControl = false, re
           })
           .finally(() => {
             inFlight = false;
+            if (!cancelled && gotNewFrame) {
+              queueMicrotask(tick);
+            }
           });
       }
       rafId = requestAnimationFrame(tick);

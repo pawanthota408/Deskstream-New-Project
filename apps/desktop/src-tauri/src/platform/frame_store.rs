@@ -82,28 +82,97 @@ pub fn nv12_to_rgba_cropped(
     vis_h: usize,
 ) -> Vec<u8> {
     let y_size = coded_w * coded_h;
-    let mut rgba = vec![255u8; vis_w * vis_h * 4];
+    let out_len = vis_w * vis_h * 4;
     if nv12.len() < y_size + (coded_w / 2) * (coded_h / 2) * 2 {
-        return rgba;
+        return vec![255u8; out_len];
     }
+    let mut rgba = vec![0u8; out_len];
     let (y_plane, uv_plane) = nv12.split_at(y_size);
+    let out_stride = vis_w * 4;
 
-    for row in 0..vis_h {
+    // Process 2x2 blocks so each UV pair is loaded and converted once per 4 pixels.
+    let pair_rows = vis_h / 2;
+    let pair_cols = vis_w / 2;
+    for ry in 0..pair_rows {
+        let row0 = ry * 2;
+        let row1 = row0 + 1;
+        let y_row0 = &y_plane[row0 * coded_w..row0 * coded_w + vis_w];
+        let y_row1 = &y_plane[row1 * coded_w..row1 * coded_w + vis_w];
+        let uv_row = &uv_plane[ry * coded_w..ry * coded_w + pair_cols * 2];
+        let (out_top, out_rest) = rgba[row0 * out_stride..].split_at_mut(out_stride);
+        let out_bot = &mut out_rest[..out_stride];
+
+        for cx in 0..pair_cols {
+            let u = uv_row[cx * 2] as i32 - 128;
+            let v = uv_row[cx * 2 + 1] as i32 - 128;
+            let rv = 409 * v + 128;
+            let guv = -100 * u - 208 * v + 128;
+            let bu = 516 * u + 128;
+
+            let x0 = cx * 2;
+            let x1 = x0 + 1;
+            let o0 = x0 * 4;
+            let o1 = x1 * 4;
+
+            let c00 = 298 * (y_row0[x0] as i32 - 16);
+            out_top[o0] = ((c00 + rv) >> 8).clamp(0, 255) as u8;
+            out_top[o0 + 1] = ((c00 + guv) >> 8).clamp(0, 255) as u8;
+            out_top[o0 + 2] = ((c00 + bu) >> 8).clamp(0, 255) as u8;
+            out_top[o0 + 3] = 255;
+
+            let c01 = 298 * (y_row0[x1] as i32 - 16);
+            out_top[o1] = ((c01 + rv) >> 8).clamp(0, 255) as u8;
+            out_top[o1 + 1] = ((c01 + guv) >> 8).clamp(0, 255) as u8;
+            out_top[o1 + 2] = ((c01 + bu) >> 8).clamp(0, 255) as u8;
+            out_top[o1 + 3] = 255;
+
+            let c10 = 298 * (y_row1[x0] as i32 - 16);
+            out_bot[o0] = ((c10 + rv) >> 8).clamp(0, 255) as u8;
+            out_bot[o0 + 1] = ((c10 + guv) >> 8).clamp(0, 255) as u8;
+            out_bot[o0 + 2] = ((c10 + bu) >> 8).clamp(0, 255) as u8;
+            out_bot[o0 + 3] = 255;
+
+            let c11 = 298 * (y_row1[x1] as i32 - 16);
+            out_bot[o1] = ((c11 + rv) >> 8).clamp(0, 255) as u8;
+            out_bot[o1 + 1] = ((c11 + guv) >> 8).clamp(0, 255) as u8;
+            out_bot[o1 + 2] = ((c11 + bu) >> 8).clamp(0, 255) as u8;
+            out_bot[o1 + 3] = 255;
+        }
+        // Handle odd trailing column if vis_w is odd.
+        if vis_w & 1 != 0 {
+            let col = vis_w - 1;
+            let uv_idx = ry * coded_w + (col & !1);
+            let u = uv_plane.get(uv_idx).copied().unwrap_or(128) as i32 - 128;
+            let v = uv_plane.get(uv_idx + 1).copied().unwrap_or(128) as i32 - 128;
+            let rv = 409 * v + 128;
+            let guv = -100 * u - 208 * v + 128;
+            let bu = 516 * u + 128;
+            let o = col * 4;
+            let c0 = 298 * (y_row0[col] as i32 - 16);
+            out_top[o] = ((c0 + rv) >> 8).clamp(0, 255) as u8;
+            out_top[o + 1] = ((c0 + guv) >> 8).clamp(0, 255) as u8;
+            out_top[o + 2] = ((c0 + bu) >> 8).clamp(0, 255) as u8;
+            out_top[o + 3] = 255;
+            let c1 = 298 * (y_row1[col] as i32 - 16);
+            out_bot[o] = ((c1 + rv) >> 8).clamp(0, 255) as u8;
+            out_bot[o + 1] = ((c1 + guv) >> 8).clamp(0, 255) as u8;
+            out_bot[o + 2] = ((c1 + bu) >> 8).clamp(0, 255) as u8;
+            out_bot[o + 3] = 255;
+        }
+    }
+    // Handle odd trailing row if vis_h is odd.
+    if vis_h & 1 != 0 {
+        let row = vis_h - 1;
         for col in 0..vis_w {
             let y = y_plane[row * coded_w + col] as i32 - 16;
             let uv_idx = (row / 2) * coded_w + (col & !1);
             let u = uv_plane.get(uv_idx).copied().unwrap_or(128) as i32 - 128;
             let v = uv_plane.get(uv_idx + 1).copied().unwrap_or(128) as i32 - 128;
-
             let c = 298 * y;
-            let r = ((c + 409 * v + 128) >> 8).clamp(0, 255) as u8;
-            let g = ((c - 100 * u - 208 * v + 128) >> 8).clamp(0, 255) as u8;
-            let b = ((c + 516 * u + 128) >> 8).clamp(0, 255) as u8;
-
             let out_idx = (row * vis_w + col) * 4;
-            rgba[out_idx] = r;
-            rgba[out_idx + 1] = g;
-            rgba[out_idx + 2] = b;
+            rgba[out_idx] = ((c + 409 * v + 128) >> 8).clamp(0, 255) as u8;
+            rgba[out_idx + 1] = ((c - 100 * u - 208 * v + 128) >> 8).clamp(0, 255) as u8;
+            rgba[out_idx + 2] = ((c + 516 * u + 128) >> 8).clamp(0, 255) as u8;
             rgba[out_idx + 3] = 255;
         }
     }
