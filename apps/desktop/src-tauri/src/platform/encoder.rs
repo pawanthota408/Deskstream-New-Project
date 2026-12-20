@@ -76,7 +76,7 @@ impl MfH264Encoder {
                         "[MfH264Encoder] CODECAPI_AVEncMPVDefaultBPictureCount failed: {e:?}"
                     );
                 }
-                let gop_size = VARIANT::from(fps.max(1) * 10);
+                let gop_size = VARIANT::from(fps.max(1));
                 if let Err(e) = codec_api.SetValue(&CODECAPI_AVEncMPVGOPSize, &gop_size) {
                     eprintln!("[MfH264Encoder] CODECAPI_AVEncMPVGOPSize failed: {e:?}");
                 }
