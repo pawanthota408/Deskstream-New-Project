@@ -580,8 +580,8 @@ pub fn bgra_to_nv12_into(bgra: &[u8], width: usize, height: usize, nv12: &mut Ve
         let row1 = row0 + 1;
         let s0 = &bgra[row0 * src_stride..(row0 + 1) * src_stride];
         let s1 = &bgra[row1 * src_stride..(row1 + 1) * src_stride];
-        let y0 = &mut y_plane[row0 * width..(row0 + 1) * width];
-        let y1 = &mut y_plane[row1 * width..(row1 + 1) * width];
+        let (y0, y_rest) = y_plane[row0 * width..].split_at_mut(width);
+        let y1 = &mut y_rest[..width];
         let uv = &mut uv_plane[ry * pair_cols * 2..(ry + 1) * pair_cols * 2];
 
         for cx in 0..pair_cols {
