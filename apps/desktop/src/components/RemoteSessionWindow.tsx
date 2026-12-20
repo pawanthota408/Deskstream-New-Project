@@ -686,7 +686,7 @@ export const RemoteSessionWindow: React.FC<RemoteSessionWindowProps> = ({
               </div>
             </div>
           ) : (
-            <RemoteViewport active={true} paused={false} fitMode={fitMode} />
+            <RemoteViewport active={true} paused={false} fitMode={fitMode} canControl={true} />
           )}
         </div>
 
