@@ -285,9 +285,11 @@ pub fn start_audio_playback_loop_with_mute(
         use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
         let host = cpal::default_host();
         let Some(device) = host.default_output_device() else {
+            crate::core::diag_log::log_diag("", "", "audio", "playback_error", "no default output device");
             return;
         };
         let Ok(supported) = device.default_output_config() else {
+            crate::core::diag_log::log_diag("", "", "audio", "playback_error", "default_output_config failed");
             return;
         };
         let channels = supported.channels() as usize;
@@ -315,9 +317,12 @@ pub fn start_audio_playback_loop_with_mute(
             None,
         );
         let Ok(stream) = stream else {
+            crate::core::diag_log::log_diag("", "", "audio", "playback_error", "build_output_stream failed");
             return;
         };
-        let _ = stream.play();
+        if let Err(e) = stream.play() {
+            crate::core::diag_log::log_diag("", "", "audio", "playback_error", &format!("stream.play failed: {e}"));
+        }
         let mut resampler = StatefulResampler::new(OPUS_SAMPLE_RATE, out_rate);
         while !cancel.load(Ordering::Relaxed) {
             match rx.recv_timeout(std::time::Duration::from_millis(50)) {
@@ -348,6 +353,7 @@ pub fn start_audio_capture_loop(
     std::thread::spawn(move || {
         use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
         let Ok(mut codec) = OpusCodecEngine::new() else {
+            crate::core::diag_log::log_diag("", "", "audio", "capture_error", "OpusCodecEngine::new failed");
             return;
         };
         let host = cpal::default_host();
@@ -357,6 +363,7 @@ pub fn start_audio_capture_loop(
                 continue;
             }
             let Some(device) = host.default_input_device() else {
+                crate::core::diag_log::log_diag("", "", "audio", "capture_error", "no default input device");
                 std::thread::sleep(std::time::Duration::from_millis(200));
                 continue;
             };
