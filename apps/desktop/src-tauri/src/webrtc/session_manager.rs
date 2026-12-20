@@ -256,8 +256,7 @@ impl PeerSession {
                             return;
                         };
                         let mut pcm_out = [0i16; crate::webrtc::audio::OPUS_FRAME_SAMPLES];
-                        let mut nv12_buf: Vec<u8> = Vec::new();
-            while !cancel.load(Ordering::Relaxed) {
+                        while !cancel.load(Ordering::Relaxed) {
                             match pkt_rx.recv_timeout(Duration::from_millis(50)) {
                                 Ok(pkt) => {
                                     if let Ok(n) = codec.decode_frame(&pkt, &mut pcm_out, false) {
@@ -324,8 +323,7 @@ impl PeerSession {
                         return;
                     };
                     let mut idx = 0u64;
-                    let mut nv12_buf: Vec<u8> = Vec::new();
-            while !cancel.load(Ordering::Relaxed) {
+                    while !cancel.load(Ordering::Relaxed) {
                         match au_rx.blocking_recv() {
                             Some(au) => {
                                 if let Ok(frames) = decoder.decode_h264(&au, idx) {

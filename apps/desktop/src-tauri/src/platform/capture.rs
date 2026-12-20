@@ -464,7 +464,6 @@ pub fn capture_primary_frame_bgra_with_buf(
         }
         let old = SelectObject(hdc_mem, hbitmap);
         let blt_ok = BitBlt(hdc_mem, 0, 0, width, height, hdc_screen, 0, 0, SRCCOPY);
-        let mut bgra = vec![0u8; (width as usize) * (height as usize) * 4];
         if blt_ok.is_ok() {
             let mut bmi = BITMAPINFO {
                 bmiHeader: BITMAPINFOHEADER {
