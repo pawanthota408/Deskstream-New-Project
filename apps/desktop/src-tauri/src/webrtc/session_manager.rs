@@ -479,11 +479,11 @@ impl PeerSession {
                     let w = frame.width as u32;
                     let h = frame.height as u32;
 
-                    // Fast sparse-sample hash (step 256 bytes) to detect static screens cheaply
+                    // Sample 1 in 4 u64 chunks so small changes (timer digits, carets) are caught
                     let mut hash: u64 = 0xcbf29ce484222325 ^ ((w as u64) << 32) ^ (h as u64);
                     let hash_t = std::time::Instant::now();
                     let vdg = crate::core::video_diag::vd();
-                    for chunk in frame.bgra.chunks_exact(8).step_by(32) {
+                    for chunk in frame.bgra.chunks_exact(8).step_by(4) {
                         let v = u64::from_ne_bytes(chunk.try_into().unwrap());
                         hash ^= v;
                         hash = hash.wrapping_mul(0x100000001b3);
