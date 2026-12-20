@@ -55,6 +55,19 @@ impl MfH264Decoder {
                 .map_err(|e| format!("ActivateObject decoder: {e}"))?;
             CoTaskMemFree(Some(activates as *const _));
 
+            // Enable low-latency mode to prevent internal MFT decoder frame buffering
+            if let Ok(codec_api) = windows::core::Interface::cast::<
+                windows::Win32::Media::MediaFoundation::ICodecAPI,
+            >(&transform)
+            {
+                use windows::core::VARIANT;
+                use windows::Win32::Media::MediaFoundation::CODECAPI_AVLowLatencyMode;
+                let low_lat = VARIANT::from(true);
+                if let Err(e) = codec_api.SetValue(&CODECAPI_AVLowLatencyMode, &low_lat) {
+                    eprintln!("[MfH264Decoder] CODECAPI_AVLowLatencyMode failed: {e:?}");
+                }
+            }
+
             let in_type = MFCreateMediaType().map_err(|e| e.to_string())?;
             in_type
                 .SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)

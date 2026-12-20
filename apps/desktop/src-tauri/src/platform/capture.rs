@@ -222,6 +222,15 @@ impl BoundedFrameQueue {
         self.queue.pop_front()
     }
 
+    pub fn pop_latest(&mut self) -> Option<CapturedFrame> {
+        let latest = self.queue.pop_back()?;
+        if !self.queue.is_empty() {
+            self.dropped_frames += self.queue.len() as u64;
+            self.queue.clear();
+        }
+        Some(latest)
+    }
+
     pub fn len(&self) -> usize {
         self.queue.len()
     }
@@ -656,7 +665,7 @@ impl ContinuousCaptureWorker {
     }
 
     pub fn pop_frame(&self) -> Option<CapturedFrame> {
-        self.queue.lock().ok().and_then(|mut q| q.pop())
+        self.queue.lock().ok().and_then(|mut q| q.pop_latest())
     }
 
     pub fn stop(&mut self) {
