@@ -88,133 +88,101 @@ export function RemoteViewport({ active, fitMode, paused, canControl = false, re
   useEffect(() => {
     if (!active || paused) return;
     let cancelled = false;
-    let inFlight = false;
-    let rafId = 0;
+    let ws: WebSocket | null = null;
     let cachedCtx: CanvasRenderingContext2D | null = null;
     let cachedImgData: ImageData | null = null;
     let localRendered = 0;
     let lastUiSync = performance.now();
     // Per-second render diagnostics, flushed to the backend (video_diag.rs) -> deskstream-diag.log
     let dg = { frames: 0, ipc: 0, copy: 0, put: 0, polls: 0, empty: 0, raf: 0 };
-    let lastDiagFlush = performance.now();
-
-    const tick = () => {
+    const diagTimer = window.setInterval(() => {
       if (cancelled) return;
-      dg.raf += 1;
-      const tickNow = performance.now();
-      if (tickNow - lastDiagFlush >= 1000) {
-        lastDiagFlush = tickNow;
-        const snap = dg;
-        dg = { frames: 0, ipc: 0, copy: 0, put: 0, polls: 0, empty: 0, raf: 0 };
-        invoke("report_viewer_render_stats_cmd", {
-          frames: snap.frames,
-          ipcMsSum: snap.ipc,
-          copyMsSum: snap.copy,
-          putMsSum: snap.put,
-          polls: snap.polls,
-          emptyPolls: snap.empty,
-          rafTicks: snap.raf,
-        }).catch(() => {});
-      }
-      if (!inFlight) {
-        inFlight = true;
-        const ipcStart = performance.now();
-        invoke<ArrayBuffer | Uint8Array | number[]>("get_latest_remote_frame_cmd", { lastSeq: lastSeqRef.current })
-          .then((raw) => {
-            dg.polls += 1;
-            const ipcMs = performance.now() - ipcStart;
-            if (cancelled || !raw) return;
-            const buf =
-              raw instanceof ArrayBuffer
-                ? raw
-                : ArrayBuffer.isView(raw)
-                  ? raw.byteOffset === 0 && raw.byteLength === raw.buffer.byteLength
-                    ? raw.buffer
-                    : raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength)
-                  : Array.isArray(raw)
-                    ? new Uint8Array(raw).buffer
-                    : null;
-            if (!buf) {
-              setResolution(`Unsupported IPC type: ${typeof raw} (${Object.prototype.toString.call(raw)})`);
-              return;
-            }
-            if (buf.byteLength === 0) {
-              dg.empty += 1;
-              return;
-            }
-            if (buf.byteLength < 16) {
-              setResolution(`Frame header too short: ${buf.byteLength} bytes`);
-              return;
-            }
-            const view = new DataView(buf);
-            const seq = Number(view.getBigUint64(0, true));
-            if (seq <= lastSeqRef.current) return;
-            const width = view.getUint32(8, true);
-            const height = view.getUint32(12, true);
-            if (width === 0 || height === 0 || buf.byteLength < 16 + width * height * 4) {
-              setResolution(`Invalid frame ${width}x${height} (${buf.byteLength} bytes)`);
-              return;
-            }
+      const snap = dg;
+      dg = { frames: 0, ipc: 0, copy: 0, put: 0, polls: 0, empty: 0, raf: 0 };
+      invoke("report_viewer_render_stats_cmd", {
+        frames: snap.frames,
+        ipcMsSum: snap.ipc,
+        copyMsSum: snap.copy,
+        putMsSum: snap.put,
+        polls: snap.polls,
+        emptyPolls: snap.empty,
+        rafTicks: snap.raf,
+      }).catch(() => {});
+    }, 1000);
 
-            const canvas = canvasRef.current;
-            if (!canvas) {
-              setResolution("Canvas ref unavailable");
-              return;
-            }
-            if (canvas.width !== width || canvas.height !== height) {
-              canvas.width = width;
-              canvas.height = height;
-              cachedImgData = null;
-              setResolution(`${width}x${height}`);
-            }
-            if (!cachedCtx) {
-              cachedCtx = canvas.getContext("2d", { alpha: false });
-            }
-            if (!cachedCtx) {
-              setResolution("2D context unavailable");
-              return;
-            }
-            if (!cachedImgData || cachedImgData.width !== width || cachedImgData.height !== height) {
-              cachedImgData = cachedCtx.createImageData(width, height);
-            }
-            const copyStart = performance.now();
-            const pixels = new Uint8ClampedArray(buf as ArrayBuffer, 16, width * height * 4);
-            cachedImgData.data.set(pixels);
-            const putStart = performance.now();
-            cachedCtx.putImageData(cachedImgData, 0, 0);
-            const putEnd = performance.now();
-            dg.copy += putStart - copyStart;
-            dg.put += putEnd - putStart;
-            dg.ipc += ipcMs;
-            dg.frames += 1;
-            lastSeqRef.current = seq;
-            localRendered += 1;
-            const now = performance.now();
-            if (now - lastUiSync >= 500) {
-              lastUiSync = now;
-              const delta = localRendered;
-              localRendered = 0;
-              setRenderedFrames((c) => c + delta);
-            }
-          })
-          .catch((e) => {
-            if (!cancelled) setResolution(`Render error: ${String(e)}`);
-          })
-          .finally(() => {
-            inFlight = false;
-            if (!cancelled) {
-              rafId = requestAnimationFrame(tick);
-            }
-          });
-      } else {
-        rafId = requestAnimationFrame(tick);
+    const drawFrame = (buf: ArrayBuffer) => {
+      const start = performance.now();
+      dg.polls += 1;
+      if (buf.byteLength < 16) return;
+      const view = new DataView(buf);
+      const seq = Number(view.getBigUint64(0, true));
+      if (seq <= lastSeqRef.current) return;
+      const width = view.getUint32(8, true);
+      const height = view.getUint32(12, true);
+      if (width === 0 || height === 0 || buf.byteLength < 16 + width * height * 4) return;
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      if (canvas.width !== width || canvas.height !== height) {
+        canvas.width = width;
+        canvas.height = height;
+        cachedImgData = null;
+        setResolution(`${width}x${height}`);
+      }
+      if (!cachedCtx) {
+        cachedCtx = canvas.getContext("2d", { alpha: false });
+      }
+      if (!cachedCtx) return;
+      if (!cachedImgData || cachedImgData.width !== width || cachedImgData.height !== height) {
+        cachedImgData = cachedCtx.createImageData(width, height);
+      }
+      const copyStart = performance.now();
+      const pixels = new Uint8ClampedArray(buf, 16, width * height * 4);
+      cachedImgData.data.set(pixels);
+      const putStart = performance.now();
+      cachedCtx.putImageData(cachedImgData, 0, 0);
+      const putEnd = performance.now();
+      dg.copy += putStart - copyStart;
+      dg.put += putEnd - putStart;
+      dg.ipc += putEnd - start;
+      dg.frames += 1;
+      lastSeqRef.current = seq;
+      localRendered += 1;
+      const now = performance.now();
+      if (now - lastUiSync >= 500) {
+        lastUiSync = now;
+        const delta = localRendered;
+        localRendered = 0;
+        setRenderedFrames((c) => c + delta);
       }
     };
 
-    rafId = requestAnimationFrame(tick);
+    invoke<number>("get_frame_ws_port_cmd")
+      .then((port) => {
+        if (cancelled) return;
+        ws = new WebSocket(`ws://127.0.0.1:${port}`);
+        ws.binaryType = "arraybuffer";
+        ws.onmessage = (ev) => {
+          if (cancelled) return;
+          if (ev.data instanceof ArrayBuffer) {
+            drawFrame(ev.data);
+          }
+        };
+        ws.onerror = () => {
+          if (!cancelled) setResolution("Local frame stream error");
+        };
+      })
+      .catch((e) => {
+        if (!cancelled) setResolution(`Frame WS error: ${String(e)}`);
+      });
+
     return () => {
       cancelled = true;
-      cancelAnimationFrame(rafId);
+      window.clearInterval(diagTimer);
+      if (ws) {
+        try {
+          ws.close();
+        } catch {}
+      }
     };
   }, [active, paused]);
 
