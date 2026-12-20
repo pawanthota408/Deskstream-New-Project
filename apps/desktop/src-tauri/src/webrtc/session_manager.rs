@@ -252,8 +252,18 @@ impl PeerSession {
                         }
                     });
                     std::thread::spawn(move || {
-                        let Ok(mut codec) = crate::webrtc::audio::OpusCodecEngine::new() else {
-                            return;
+                        let mut codec = match crate::webrtc::audio::OpusCodecEngine::new() {
+                            Ok(c) => c,
+                            Err(e) => {
+                                crate::core::diag_log::log_diag(
+                                    "",
+                                    "",
+                                    "audio",
+                                    "decode_error",
+                                    &format!("OpusCodecEngine::new failed: {e}"),
+                                );
+                                return;
+                            }
                         };
                         let mut pcm_out = [0i16; crate::webrtc::audio::OPUS_FRAME_SAMPLES];
                         while !cancel.load(Ordering::Relaxed) {

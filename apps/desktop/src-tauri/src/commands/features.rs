@@ -554,9 +554,27 @@ pub fn list_audio_devices_cmd() -> AudioDeviceLists {
 }
 
 #[tauri::command]
-pub fn set_speaker_muted_cmd(state: State<'_, FeatureState>, muted: bool) -> AudioStatus {
-    state.audio.set_muted(muted);
-    state.audio.status()
+pub async fn set_speaker_muted_cmd(
+    state: State<'_, FeatureState>,
+    media: State<'_, Arc<ActiveMediaState>>,
+    muted: bool,
+) -> Result<AudioStatus, String> {
+    if let Some(session) = media.session.lock().await.as_ref() {
+        session
+            .speaker_muted
+            .store(muted, std::sync::atomic::Ordering::SeqCst);
+    }
+    crate::core::diag_log::log_diag(
+        "",
+        "",
+        "audio",
+        "set_speaker_muted_cmd",
+        &format!("speaker_muted={muted}"),
+    );
+    Ok(AudioStatus {
+        muted,
+        ..state.audio.status()
+    })
 }
 
 #[tauri::command]

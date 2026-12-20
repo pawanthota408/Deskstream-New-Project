@@ -292,36 +292,122 @@ pub fn start_audio_playback_loop_with_mute(
             crate::core::diag_log::log_diag("", "", "audio", "playback_error", "default_output_config failed");
             return;
         };
+        let sample_format = supported.sample_format();
         let channels = supported.channels() as usize;
         let out_rate = supported.sample_rate().0;
+        let config: cpal::StreamConfig = supported.into();
         let pcm_buf = Arc::new(Mutex::new(VecDeque::<i16>::with_capacity(
             OPUS_FRAME_SAMPLES * 4,
         )));
         let pcm_buf_cb = Arc::clone(&pcm_buf);
         let muted_cb = Arc::clone(&speaker_muted);
 
-        let stream = device.build_output_stream(
-            &supported.into(),
-            move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
-                let mut q = pcm_buf_cb.lock().unwrap();
-                let muted = muted_cb.load(Ordering::Relaxed);
-                for frame in data.chunks_mut(channels.max(1)) {
-                    let raw = q.pop_front().unwrap_or(0);
-                    let s = if muted { 0.0 } else { raw as f32 / 32768.0 };
-                    for ch in frame.iter_mut() {
-                        *ch = s;
+        let stream_res = match sample_format {
+            cpal::SampleFormat::F32 => device.build_output_stream(
+                &config,
+                move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
+                    let mut q = pcm_buf_cb.lock().unwrap();
+                    let muted = muted_cb.load(Ordering::Relaxed);
+                    for frame in data.chunks_mut(channels.max(1)) {
+                        let raw = q.pop_front().unwrap_or(0);
+                        let s = if muted { 0.0 } else { raw as f32 / 32768.0 };
+                        for ch in frame.iter_mut() {
+                            *ch = s;
+                        }
                     }
-                }
-            },
-            |_err| {},
-            None,
-        );
-        let Ok(stream) = stream else {
-            crate::core::diag_log::log_diag("", "", "audio", "playback_error", "build_output_stream failed");
-            return;
+                },
+                |err| {
+                    crate::core::diag_log::log_diag(
+                        "",
+                        "",
+                        "audio",
+                        "playback_stream_err",
+                        &err.to_string(),
+                    );
+                },
+                None,
+            ),
+            cpal::SampleFormat::I16 => device.build_output_stream(
+                &config,
+                move |data: &mut [i16], _: &cpal::OutputCallbackInfo| {
+                    let mut q = pcm_buf_cb.lock().unwrap();
+                    let muted = muted_cb.load(Ordering::Relaxed);
+                    for frame in data.chunks_mut(channels.max(1)) {
+                        let s = if muted { 0 } else { q.pop_front().unwrap_or(0) };
+                        for ch in frame.iter_mut() {
+                            *ch = s;
+                        }
+                    }
+                },
+                |err| {
+                    crate::core::diag_log::log_diag(
+                        "",
+                        "",
+                        "audio",
+                        "playback_stream_err",
+                        &err.to_string(),
+                    );
+                },
+                None,
+            ),
+            cpal::SampleFormat::U16 => device.build_output_stream(
+                &config,
+                move |data: &mut [u16], _: &cpal::OutputCallbackInfo| {
+                    let mut q = pcm_buf_cb.lock().unwrap();
+                    let muted = muted_cb.load(Ordering::Relaxed);
+                    for frame in data.chunks_mut(channels.max(1)) {
+                        let raw = if muted { 0 } else { q.pop_front().unwrap_or(0) };
+                        let s = (raw as i32 + 32768).clamp(0, 65535) as u16;
+                        for ch in frame.iter_mut() {
+                            *ch = s;
+                        }
+                    }
+                },
+                |err| {
+                    crate::core::diag_log::log_diag(
+                        "",
+                        "",
+                        "audio",
+                        "playback_stream_err",
+                        &err.to_string(),
+                    );
+                },
+                None,
+            ),
+            other => {
+                crate::core::diag_log::log_diag(
+                    "",
+                    "",
+                    "audio",
+                    "playback_error",
+                    &format!("unsupported output sample format: {other:?}"),
+                );
+                return;
+            }
+        };
+        let stream = match stream_res {
+            Ok(s) => s,
+            Err(e) => {
+                crate::core::diag_log::log_diag(
+                    "",
+                    "",
+                    "audio",
+                    "playback_error",
+                    &format!("build_output_stream failed ({sample_format:?}, {out_rate}Hz, {channels}ch): {e}"),
+                );
+                return;
+            }
         };
         if let Err(e) = stream.play() {
             crate::core::diag_log::log_diag("", "", "audio", "playback_error", &format!("stream.play failed: {e}"));
+        } else {
+            crate::core::diag_log::log_diag(
+                "",
+                "",
+                "audio",
+                "playback_started",
+                &format!("format={sample_format:?} rate={out_rate} ch={channels}"),
+            );
         }
         let mut resampler = StatefulResampler::new(OPUS_SAMPLE_RATE, out_rate);
         while !cancel.load(Ordering::Relaxed) {
@@ -367,34 +453,138 @@ pub fn start_audio_capture_loop(
                 std::thread::sleep(std::time::Duration::from_millis(200));
                 continue;
             };
-            let Ok(supported) = device.default_input_config() else {
-                std::thread::sleep(std::time::Duration::from_millis(200));
-                continue;
+            let supported = match device.default_input_config() {
+                Ok(c) => c,
+                Err(e) => {
+                    crate::core::diag_log::log_diag(
+                        "",
+                        "",
+                        "audio",
+                        "capture_error",
+                        &format!("default_input_config failed: {e}"),
+                    );
+                    std::thread::sleep(std::time::Duration::from_millis(200));
+                    continue;
+                }
             };
+            let sample_format = supported.sample_format();
             let channels = supported.channels() as usize;
             let in_rate = supported.sample_rate().0;
+            let config: cpal::StreamConfig = supported.into();
             let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<i16>>(8);
 
-            let stream = device.build_input_stream(
-                &supported.into(),
-                move |data: &[f32], _: &cpal::InputCallbackInfo| {
-                    let mut mono = Vec::with_capacity(data.len() / channels.max(1));
-                    for frame in data.chunks(channels.max(1)) {
-                        let sum: f32 = frame.iter().copied().sum();
-                        let s = ((sum / channels.max(1) as f32) * 32767.0).clamp(-32768.0, 32767.0)
-                            as i16;
-                        mono.push(s);
-                    }
-                    let _ = tx.try_send(mono);
-                },
-                |_err| {},
-                None,
-            );
-            let Ok(stream) = stream else {
+            let stream_res = match sample_format {
+                cpal::SampleFormat::F32 => device.build_input_stream(
+                    &config,
+                    move |data: &[f32], _: &cpal::InputCallbackInfo| {
+                        let mut mono = Vec::with_capacity(data.len() / channels.max(1));
+                        for frame in data.chunks(channels.max(1)) {
+                            let sum: f32 = frame.iter().copied().sum();
+                            let s = ((sum / channels.max(1) as f32) * 32767.0)
+                                .clamp(-32768.0, 32767.0) as i16;
+                            mono.push(s);
+                        }
+                        let _ = tx.try_send(mono);
+                    },
+                    |err| {
+                        crate::core::diag_log::log_diag(
+                            "",
+                            "",
+                            "audio",
+                            "capture_stream_err",
+                            &err.to_string(),
+                        );
+                    },
+                    None,
+                ),
+                cpal::SampleFormat::I16 => device.build_input_stream(
+                    &config,
+                    move |data: &[i16], _: &cpal::InputCallbackInfo| {
+                        let mut mono = Vec::with_capacity(data.len() / channels.max(1));
+                        for frame in data.chunks(channels.max(1)) {
+                            let sum: i32 = frame.iter().map(|&s| s as i32).sum();
+                            let s = (sum / channels.max(1) as i32).clamp(-32768, 32767) as i16;
+                            mono.push(s);
+                        }
+                        let _ = tx.try_send(mono);
+                    },
+                    |err| {
+                        crate::core::diag_log::log_diag(
+                            "",
+                            "",
+                            "audio",
+                            "capture_stream_err",
+                            &err.to_string(),
+                        );
+                    },
+                    None,
+                ),
+                cpal::SampleFormat::U16 => device.build_input_stream(
+                    &config,
+                    move |data: &[u16], _: &cpal::InputCallbackInfo| {
+                        let mut mono = Vec::with_capacity(data.len() / channels.max(1));
+                        for frame in data.chunks(channels.max(1)) {
+                            let sum: i32 = frame.iter().map(|&s| s as i32 - 32768).sum();
+                            let s = (sum / channels.max(1) as i32).clamp(-32768, 32767) as i16;
+                            mono.push(s);
+                        }
+                        let _ = tx.try_send(mono);
+                    },
+                    |err| {
+                        crate::core::diag_log::log_diag(
+                            "",
+                            "",
+                            "audio",
+                            "capture_stream_err",
+                            &err.to_string(),
+                        );
+                    },
+                    None,
+                ),
+                other => {
+                    crate::core::diag_log::log_diag(
+                        "",
+                        "",
+                        "audio",
+                        "capture_error",
+                        &format!("unsupported input sample format: {other:?}"),
+                    );
+                    std::thread::sleep(std::time::Duration::from_millis(500));
+                    continue;
+                }
+            };
+            let stream = match stream_res {
+                Ok(s) => s,
+                Err(e) => {
+                    crate::core::diag_log::log_diag(
+                        "",
+                        "",
+                        "audio",
+                        "capture_error",
+                        &format!("build_input_stream failed ({sample_format:?}, {in_rate}Hz, {channels}ch): {e}"),
+                    );
+                    std::thread::sleep(std::time::Duration::from_millis(200));
+                    continue;
+                }
+            };
+            if let Err(e) = stream.play() {
+                crate::core::diag_log::log_diag(
+                    "",
+                    "",
+                    "audio",
+                    "capture_error",
+                    &format!("input stream.play failed: {e}"),
+                );
                 std::thread::sleep(std::time::Duration::from_millis(200));
                 continue;
-            };
-            let _ = stream.play();
+            }
+            crate::core::diag_log::log_diag(
+                "",
+                "",
+                "audio",
+                "capture_started",
+                &format!("format={sample_format:?} rate={in_rate} ch={channels}"),
+            );
 
             let mut acc = Vec::with_capacity(OPUS_FRAME_SAMPLES * 2);
             let mut resampler = StatefulResampler::new(in_rate, OPUS_SAMPLE_RATE);
