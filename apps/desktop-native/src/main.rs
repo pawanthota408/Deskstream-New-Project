@@ -51,14 +51,42 @@ struct DeskStreamNativeApp {
     recents: Vec<RecentSession>,
 }
 
+fn load_local_identity() -> (String, String) {
+    let base = std::env::var("LOCALAPPDATA")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| std::env::temp_dir());
+    let path = base.join("Deskstream").join("device_id.json");
+    if let Ok(raw) = std::fs::read_to_string(&path) {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
+            let id = v
+                .get("device_id")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .to_string();
+            let name = v
+                .get("device_name")
+                .and_then(|x| x.as_str())
+                .unwrap_or("This PC")
+                .to_string();
+            if id.len() == 9 && id.chars().all(|c| c.is_ascii_digit()) {
+                let fmt = format!("{} {} {}", &id[0..3], &id[3..6], &id[6..9]);
+                return (fmt, name);
+            }
+        }
+    }
+    let host = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "DeskStream-PC".to_string());
+    ("Not registered".to_string(), host)
+}
+
 impl Default for DeskStreamNativeApp {
     fn default() -> Self {
+        let (local_id, local_alias) = load_local_identity();
         Self {
             tab: NavTab::NewSession,
             screen: ViewScreen::Dashboard,
             mode: ConnectMode::Desktop,
-            local_id: "875 621 389".to_string(),
-            local_alias: "Sayan-Workstation".to_string(),
+            local_id,
+            local_alias,
             editing_alias: false,
             remote_id_input: String::new(),
             status_text: "Ready for connections".to_string(),
