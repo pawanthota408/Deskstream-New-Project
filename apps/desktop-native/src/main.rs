@@ -55,6 +55,10 @@ struct DeskStreamNativeApp {
     perm_file: bool,
     remember_choice: bool,
     copied_flash: f64,
+    fit_mode_fill: bool,
+    remote_texture: Option<egui::TextureHandle>,
+    remote_resolution: String,
+    rendered_frames: u64,
     recents: Vec<RecentSession>,
 }
 
@@ -111,6 +115,10 @@ impl Default for DeskStreamNativeApp {
             perm_file: true,
             remember_choice: false,
             copied_flash: 0.0,
+            fit_mode_fill: true,
+            remote_texture: None,
+            remote_resolution: "Waiting for remote frame...".to_string(),
+            rendered_frames: 0,
             recents: vec![
                 RecentSession {
                     name: "Office-PC",
@@ -515,17 +523,31 @@ impl DeskStreamNativeApp {
             .fill(Color32::from_rgb(15, 23, 42))
             .rounding(Rounding::same(8.0))
             .show(ui, |ui| {
-                ui.set_min_size(ui.available_size());
-                ui.centered_and_justified(|ui| {
-                    ui.label(
-                        RichText::new(format!(
-                            "Native GPU Viewport — {}\n(Direct3D / OpenGL, zero WebView2)",
-                            self.remote_id_input
-                        ))
-                        .size(18.0)
-                        .color(Color32::from_rgb(203, 213, 225)),
-                    );
-                });
+                let avail = ui.available_size();
+                ui.set_min_size(avail);
+                if let Some(tex) = &self.remote_texture {
+                    let tex_size = tex.size_vec2();
+                    let scale = if self.fit_mode_fill {
+                        (avail.x / tex_size.x).min(avail.y / tex_size.y).max(0.01)
+                    } else {
+                        1.0
+                    };
+                    let draw_size = tex_size * scale;
+                    ui.centered_and_justified(|ui| {
+                        ui.add(egui::Image::new(tex).fit_to_exact_size(draw_size));
+                    });
+                } else {
+                    ui.centered_and_justified(|ui| {
+                        ui.label(
+                            RichText::new(format!(
+                                "Native GPU Viewport — {}\n{} | Rendered Frames: {}\n(Direct3D / OpenGL, zero WebView2)",
+                                self.remote_id_input, self.remote_resolution, self.rendered_frames
+                            ))
+                            .size(16.0)
+                            .color(Color32::from_rgb(203, 213, 225)),
+                        );
+                    });
+                }
             });
     }
 
