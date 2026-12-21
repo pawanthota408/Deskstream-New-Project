@@ -59,6 +59,9 @@ struct DeskStreamNativeApp {
     remote_texture: Option<egui::TextureHandle>,
     remote_resolution: String,
     rendered_frames: u64,
+    show_chat_panel: bool,
+    chat_input: String,
+    chat_messages: Vec<(String, String)>,
     recents: Vec<RecentSession>,
 }
 
@@ -119,6 +122,9 @@ impl Default for DeskStreamNativeApp {
             remote_texture: None,
             remote_resolution: "Waiting for remote frame...".to_string(),
             rendered_frames: 0,
+            show_chat_panel: false,
+            chat_input: String::new(),
+            chat_messages: Vec::new(),
             recents: vec![
                 RecentSession {
                     name: "Office-PC",
@@ -726,7 +732,26 @@ impl eframe::App for DeskStreamNativeApp {
                             }
                             let _ = ui.button("Settings");
                             let _ = ui.button("File Transfer");
-                            let _ = ui.button("Chat");
+                            if ui
+                                .button(if self.fit_mode_fill {
+                                    "Screen Fit: ON"
+                                } else {
+                                    "Screen Fit: 1:1"
+                                })
+                                .clicked()
+                            {
+                                self.fit_mode_fill = !self.fit_mode_fill;
+                            }
+                            if ui
+                                .button(if self.show_chat_panel {
+                                    "Hide Chat"
+                                } else {
+                                    "Chat"
+                                })
+                                .clicked()
+                            {
+                                self.show_chat_panel = !self.show_chat_panel;
+                            }
                         });
                     });
                 });
@@ -777,6 +802,46 @@ impl eframe::App for DeskStreamNativeApp {
                 ViewScreen::Dashboard => self.render_dashboard(ui),
                 ViewScreen::ActiveSession => self.render_active_session(ui),
             });
+
+        if self.screen == ViewScreen::ActiveSession && self.show_chat_panel {
+            egui::SidePanel::right("native_chat_panel")
+                .exact_width(300.0)
+                .resizable(false)
+                .frame(
+                    Frame::none()
+                        .fill(BG_CARD)
+                        .stroke(Stroke::new(1.0_f32, BORDER_LIGHT))
+                        .inner_margin(Margin::same(12.0)),
+                )
+                .show(ctx, |ui| {
+                    ui.label(RichText::new("Session Chat").strong().size(15.0).color(TEXT_DARK));
+                    ui.separator();
+                    egui::ScrollArea::vertical()
+                        .max_height(ui.available_height() - 56.0)
+                        .show(ui, |ui| {
+                            if self.chat_messages.is_empty() {
+                                ui.label(RichText::new("No messages yet.").color(TEXT_MUTED));
+                            }
+                            for (sender, text) in &self.chat_messages {
+                                ui.label(RichText::new(format!("{sender}: {text}")).color(TEXT_DARK));
+                            }
+                        });
+                    ui.horizontal(|ui| {
+                        let resp = ui.add(
+                            egui::TextEdit::singleline(&mut self.chat_input)
+                                .hint_text("Type a message...")
+                                .desired_width(200.0),
+                        );
+                        let send = ui.button("Send").clicked()
+                            || (resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
+                        if send && !self.chat_input.trim().is_empty() {
+                            let msg = self.chat_input.trim().to_string();
+                            self.chat_messages.push((self.local_alias.clone(), msg));
+                            self.chat_input.clear();
+                        }
+                    });
+                });
+        }
 
         if self.show_incoming_modal {
             self.render_incoming_modal(ctx);
