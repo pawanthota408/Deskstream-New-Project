@@ -1,0 +1,11 @@
+[package]
+name = "deskstream-native"
+version = "0.8.0"
+edition = "2021"
+description = "DeskStream native Rust GUI (no WebView2)"
+
+[dependencies]
+eframe = "0.29"
+egui = "0.29"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

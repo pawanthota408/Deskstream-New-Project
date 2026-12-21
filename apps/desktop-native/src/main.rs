@@ -1,0 +1,687 @@
+use eframe::egui::{
+    self, Align, Color32, Rounding, FontId, Frame, Layout, Margin, RichText, Stroke, Vec2,
+};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NavTab {
+    NewSession,
+    RecentSessions,
+    AddressBook,
+    Settings,
+    About,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ConnectMode {
+    Desktop,
+    ViewOnly,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ViewScreen {
+    Dashboard,
+    ActiveSession,
+}
+
+struct RecentSession {
+    name: &'static str,
+    ip: &'static str,
+    when: &'static str,
+    badge_color: Color32,
+    badge_label: &'static str,
+}
+
+struct DeskStreamNativeApp {
+    tab: NavTab,
+    screen: ViewScreen,
+    mode: ConnectMode,
+    local_id: String,
+    local_alias: String,
+    editing_alias: bool,
+    remote_id_input: String,
+    status_text: String,
+    show_incoming_modal: bool,
+    perm_view: bool,
+    perm_control: bool,
+    perm_file: bool,
+    remember_choice: bool,
+    copied_flash: f64,
+    recents: Vec<RecentSession>,
+}
+
+impl Default for DeskStreamNativeApp {
+    fn default() -> Self {
+        Self {
+            tab: NavTab::NewSession,
+            screen: ViewScreen::Dashboard,
+            mode: ConnectMode::Desktop,
+            local_id: "875 621 389".to_string(),
+            local_alias: "Sayan-Workstation".to_string(),
+            editing_alias: false,
+            remote_id_input: String::new(),
+            status_text: "Ready for connections".to_string(),
+            show_incoming_modal: false,
+            perm_view: true,
+            perm_control: true,
+            perm_file: true,
+            remember_choice: false,
+            copied_flash: 0.0,
+            recents: vec![
+                RecentSession {
+                    name: "Office-PC",
+                    ip: "192.168.1.101",
+                    when: "Today, 10:30 AM",
+                    badge_color: Color32::from_rgb(56, 189, 248),
+                    badge_label: "PC",
+                },
+                RecentSession {
+                    name: "Dev-Laptop",
+                    ip: "192.168.1.105",
+                    when: "Yesterday, 05:15 PM",
+                    badge_color: Color32::from_rgb(248, 113, 113),
+                    badge_label: "DEV",
+                },
+                RecentSession {
+                    name: "Home-PC",
+                    ip: "192.168.1.111",
+                    when: "Yesterday, 11:20 AM",
+                    badge_color: Color32::from_rgb(34, 150, 56),
+                    badge_label: "HM",
+                },
+                RecentSession {
+                    name: "MacBook-Air",
+                    ip: "192.168.1.222",
+                    when: "20 Aug 2024",
+                    badge_color: Color32::from_rgb(234, 179, 8),
+                    badge_label: "MAC",
+                },
+                RecentSession {
+                    name: "Design-PC",
+                    ip: "192.168.1.120",
+                    when: "19 Aug 2024",
+                    badge_color: Color32::from_rgb(147, 51, 234),
+                    badge_label: "DS",
+                },
+                RecentSession {
+                    name: "Finance Laptop",
+                    ip: "192.168.1.130",
+                    when: "18 Aug 2024",
+                    badge_color: Color32::from_rgb(34, 184, 207),
+                    badge_label: "FIN",
+                },
+            ],
+        }
+    }
+}
+
+const ACCENT_RED: Color32 = Color32::from_rgb(225, 45, 57);
+const ACCENT_RED_SOFT: Color32 = Color32::from_rgb(254, 242, 242);
+const GREEN_OK: Color32 = Color32::from_rgb(22, 163, 74);
+const BG_PAGE: Color32 = Color32::from_rgb(244, 246, 250);
+const BG_CARD: Color32 = Color32::WHITE;
+const BORDER_LIGHT: Color32 = Color32::from_rgb(226, 232, 240);
+const TEXT_DARK: Color32 = Color32::from_rgb(15, 23, 42);
+const TEXT_MUTED: Color32 = Color32::from_rgb(100, 116, 139);
+
+fn card_frame() -> Frame {
+    Frame::none()
+        .fill(BG_CARD)
+        .stroke(Stroke::new(1.0, BORDER_LIGHT))
+        .rounding(Rounding::same(10.0))
+        .inner_margin(Margin::same(18.0))
+}
+
+impl DeskStreamNativeApp {
+    fn render_sidebar(&mut self, ui: &mut egui::Ui) {
+        ui.vertical(|ui| {
+            ui.add_space(6.0);
+            // Brand header
+            ui.horizontal(|ui| {
+                let (rect, _) = ui.allocate_exact_size(Vec2::splat(28.0), egui::Sense::hover());
+                ui.painter()
+                    .rect_filled(rect, Rounding::same(7.0), ACCENT_RED);
+                ui.painter().text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    "D",
+                    FontId::proportional(16.0),
+                    Color32::WHITE,
+                );
+                ui.add_space(6.0);
+                ui.label(
+                    RichText::new("DeskStream")
+                        .size(20.0)
+                        .strong()
+                        .color(TEXT_DARK),
+                );
+            });
+            ui.add_space(18.0);
+
+            let nav_items = [
+                (NavTab::NewSession, "  New Session"),
+                (NavTab::RecentSessions, "  Recent Sessions"),
+                (NavTab::AddressBook, "  Address Book"),
+            ];
+            for (tab, label) in nav_items {
+                self.nav_button(ui, tab, label);
+                ui.add_space(6.0);
+            }
+
+            ui.add_space(10.0);
+            ui.separator();
+            ui.add_space(10.0);
+
+            self.nav_button(ui, NavTab::Settings, "  Settings");
+            ui.add_space(6.0);
+            self.nav_button(ui, NavTab::About, "  About");
+
+            ui.add_space(16.0);
+            ui.with_layout(Layout::bottom_up(Align::LEFT), |ui| {
+                card_frame().inner_margin(Margin::same(12.0)).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(
+                        RichText::new(&self.local_alias)
+                            .strong()
+                            .size(13.0)
+                            .color(TEXT_DARK),
+                    );
+                    ui.add_space(2.0);
+                    ui.label(RichText::new("Alias").size(11.0).color(TEXT_MUTED));
+                    ui.add_space(6.0);
+                    ui.label(
+                        RichText::new(&self.local_id)
+                            .strong()
+                            .size(17.0)
+                            .color(TEXT_DARK),
+                    );
+                    ui.label(RichText::new("Your ID").size(11.0).color(TEXT_MUTED));
+                    ui.add_space(6.0);
+                    ui.label(
+                        RichText::new("● Ready for connections")
+                            .size(12.0)
+                            .color(GREEN_OK),
+                    );
+                });
+            });
+        });
+    }
+
+    fn nav_button(&mut self, ui: &mut egui::Ui, tab: NavTab, label: &str) {
+        let active = self.tab == tab;
+        let fill = if active { ACCENT_RED_SOFT } else { BG_CARD };
+        let text_color = if active { ACCENT_RED } else { TEXT_DARK };
+        let stroke = if active {
+            Stroke::new(1.0, Color32::from_rgb(254, 202, 202))
+        } else {
+            Stroke::new(1.0, BORDER_LIGHT)
+        };
+        let btn = egui::Button::new(RichText::new(label).size(13.5).color(text_color))
+            .fill(fill)
+            .stroke(stroke)
+            .rounding(Rounding::same(8.0))
+            .min_size(Vec2::new(ui.available_width(), 38.0));
+        if ui.add(btn).clicked() {
+            self.tab = tab;
+        }
+    }
+
+    fn render_dashboard(&mut self, ui: &mut egui::Ui) {
+        // Top two cards side by side
+        ui.columns(2, |cols| {
+            // Left card: This Device
+            card_frame().show(&mut cols[0], |ui| {
+                ui.set_min_height(190.0);
+                ui.label(RichText::new("This Device").size(18.0).strong().color(TEXT_DARK));
+                ui.label(
+                    RichText::new("Your device can be accessed with this address.")
+                        .size(12.0)
+                        .color(TEXT_MUTED),
+                );
+                ui.add_space(12.0);
+                ui.label(RichText::new("Your ID").size(12.0).color(TEXT_MUTED));
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(&self.local_id)
+                            .size(28.0)
+                            .strong()
+                            .color(ACCENT_RED),
+                    );
+                    ui.add_space(8.0);
+                    if ui
+                        .add(
+                            egui::Button::new(if self.copied_flash > 0.0 {
+                                "Copied"
+                            } else {
+                                "Copy"
+                            })
+                            .min_size(Vec2::new(56.0, 30.0)),
+                        )
+                        .clicked()
+                    {
+                        ui.ctx().copy_text(self.local_id.replace(' ', ""));
+                        self.copied_flash = 1.5;
+                    }
+                });
+                ui.add_space(10.0);
+                ui.label(RichText::new("Alias").size(12.0).color(TEXT_MUTED));
+                ui.horizontal(|ui| {
+                    if self.editing_alias {
+                        ui.text_edit_singleline(&mut self.local_alias);
+                        if ui.button("Save").clicked() {
+                            self.editing_alias = false;
+                        }
+                    } else {
+                        ui.label(
+                            RichText::new(&self.local_alias)
+                                .size(15.0)
+                                .strong()
+                                .color(TEXT_DARK),
+                        );
+                        if ui.small_button("Edit").clicked() {
+                            self.editing_alias = true;
+                        }
+                    }
+                });
+                ui.add_space(10.0);
+                ui.label(
+                    RichText::new("● Ready for connections")
+                        .size(12.5)
+                        .color(GREEN_OK),
+                );
+            });
+
+            // Right card: Connect to Remote Device
+            card_frame().show(&mut cols[1], |ui| {
+                ui.set_min_height(190.0);
+                ui.label(
+                    RichText::new("Connect to Remote Device")
+                        .size(18.0)
+                        .strong()
+                        .color(TEXT_DARK),
+                );
+                ui.label(
+                    RichText::new("Enter the remote device ID to start a session.")
+                        .size(12.0)
+                        .color(TEXT_MUTED),
+                );
+                ui.add_space(16.0);
+                ui.horizontal(|ui| {
+                    let edit = egui::TextEdit::singleline(&mut self.remote_id_input)
+                        .hint_text("Enter Remote ID")
+                        .desired_width(ui.available_width() - 120.0)
+                        .margin(Margin::symmetric(10.0, 10.0));
+                    ui.add(edit);
+                    ui.add_space(8.0);
+                    let connect_btn = egui::Button::new(
+                        RichText::new("Connect  ->")
+                            .size(14.0)
+                            .strong()
+                            .color(Color32::WHITE),
+                    )
+                    .fill(ACCENT_RED)
+                    .rounding(Rounding::same(8.0))
+                    .min_size(Vec2::new(108.0, 38.0));
+                    if ui.add(connect_btn).clicked() && !self.remote_id_input.trim().is_empty() {
+                        self.status_text =
+                            format!("Connecting to {}...", self.remote_id_input.trim());
+                        self.screen = ViewScreen::ActiveSession;
+                    }
+                });
+                ui.add_space(18.0);
+                ui.columns(2, |mcols| {
+                    let desktop_active = self.mode == ConnectMode::Desktop;
+                    let d_btn = egui::Button::new(
+                        RichText::new("Desktop\nFull remote control")
+                            .size(12.5)
+                            .color(if desktop_active { ACCENT_RED } else { TEXT_DARK }),
+                    )
+                    .fill(if desktop_active {
+                        ACCENT_RED_SOFT
+                    } else {
+                        BG_CARD
+                    })
+                    .stroke(Stroke::new(
+                        1.0,
+                        if desktop_active {
+                            Color32::from_rgb(252, 165, 165)
+                        } else {
+                            BORDER_LIGHT
+                        },
+                    ))
+                    .rounding(Rounding::same(8.0))
+                    .min_size(Vec2::new(mcols[0].available_width(), 52.0));
+                    if mcols[0].add(d_btn).clicked() {
+                        self.mode = ConnectMode::Desktop;
+                    }
+
+                    let view_active = self.mode == ConnectMode::ViewOnly;
+                    let v_btn = egui::Button::new(
+                        RichText::new("View Only\nView remote screen")
+                            .size(12.5)
+                            .color(if view_active { ACCENT_RED } else { TEXT_DARK }),
+                    )
+                    .fill(if view_active {
+                        ACCENT_RED_SOFT
+                    } else {
+                        BG_CARD
+                    })
+                    .stroke(Stroke::new(
+                        1.0,
+                        if view_active {
+                            Color32::from_rgb(252, 165, 165)
+                        } else {
+                            BORDER_LIGHT
+                        },
+                    ))
+                    .rounding(Rounding::same(8.0))
+                    .min_size(Vec2::new(mcols[1].available_width(), 52.0));
+                    if mcols[1].add(v_btn).clicked() {
+                        self.mode = ConnectMode::ViewOnly;
+                    }
+                });
+            });
+        });
+
+        ui.add_space(16.0);
+
+        // Recent Sessions card
+        card_frame().show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new("Recent Sessions")
+                        .size(18.0)
+                        .strong()
+                        .color(TEXT_DARK),
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui.link("Preview Incoming Request").clicked() {
+                        self.show_incoming_modal = true;
+                    }
+                });
+            });
+            ui.add_space(12.0);
+            let mut clicked_target: Option<String> = None;
+            egui::Grid::new("recent_sessions_grid")
+                .num_columns(3)
+                .spacing([12.0, 12.0])
+                .show(ui, |ui| {
+                    for (i, item) in self.recents.iter().enumerate() {
+                        let resp = Frame::none()
+                            .fill(BG_CARD)
+                            .stroke(Stroke::new(1.0, BORDER_LIGHT))
+                            .rounding(Rounding::same(8.0))
+                            .inner_margin(Margin::same(12.0))
+                            .show(ui, |ui| {
+                                ui.set_width(210.0);
+                                ui.horizontal(|ui| {
+                                    let (rect, _) = ui
+                                        .allocate_exact_size(Vec2::splat(36.0), egui::Sense::hover());
+                                    ui.painter().circle_filled(
+                                        rect.center(),
+                                        18.0,
+                                        item.badge_color,
+                                    );
+                                    ui.painter().text(
+                                        rect.center(),
+                                        egui::Align2::CENTER_CENTER,
+                                        item.badge_label,
+                                        FontId::proportional(10.0),
+                                        Color32::WHITE,
+                                    );
+                                    ui.add_space(6.0);
+                                    ui.vertical(|ui| {
+                                        ui.label(
+                                            RichText::new(item.name)
+                                                .strong()
+                                                .size(13.5)
+                                                .color(TEXT_DARK),
+                                        );
+                                        ui.label(
+                                            RichText::new(item.ip)
+                                                .size(12.0)
+                                                .color(TEXT_MUTED),
+                                        );
+                                        ui.label(
+                                            RichText::new(item.when)
+                                                .size(11.0)
+                                                .color(TEXT_MUTED),
+                                        );
+                                    });
+                                });
+                            });
+                        if resp.response.interact(egui::Sense::click()).clicked() {
+                            clicked_target = Some(item.ip.to_string());
+                        }
+                        if (i + 1) % 3 == 0 {
+                            ui.end_row();
+                        }
+                    }
+                });
+            if let Some(target) = clicked_target {
+                self.remote_id_input = target;
+            }
+        });
+    }
+
+    fn render_active_session(&mut self, ui: &mut egui::Ui) {
+        Frame::none()
+            .fill(Color32::from_rgb(15, 23, 42))
+            .rounding(Rounding::same(8.0))
+            .show(ui, |ui| {
+                ui.set_min_size(ui.available_size());
+                ui.centered_and_justified(|ui| {
+                    ui.label(
+                        RichText::new(format!(
+                            "Native GPU Viewport — {}\n(Direct3D / OpenGL, zero WebView2)",
+                            self.remote_id_input
+                        ))
+                        .size(18.0)
+                        .color(Color32::from_rgb(203, 213, 225)),
+                    );
+                });
+            });
+    }
+
+    fn render_incoming_modal(&mut self, ctx: &egui::Context) {
+        egui::Window::new("Incoming Connection Request")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .fixed_size([440.0, 340.0])
+            .show(ctx, |ui| {
+                ui.vertical_centered(|ui| {
+                    ui.label(
+                        RichText::new("Someone is trying to connect to your device")
+                            .size(13.0)
+                            .color(TEXT_MUTED),
+                    );
+                });
+                ui.add_space(10.0);
+                card_frame().inner_margin(Margin::same(12.0)).show(ui, |ui| {
+                    egui::Grid::new("incoming_info")
+                        .num_columns(2)
+                        .spacing([24.0, 6.0])
+                        .show(ui, |ui| {
+                            ui.label(RichText::new("Remote Device").color(TEXT_MUTED));
+                            ui.label(RichText::new("Sayan-Workstation").strong().color(TEXT_DARK));
+                            ui.end_row();
+                            ui.label(RichText::new("Remote ID").color(TEXT_MUTED));
+                            ui.label(RichText::new("875 621 389").strong().color(ACCENT_RED));
+                            ui.end_row();
+                            ui.label(RichText::new("IP Address").color(TEXT_MUTED));
+                            ui.label(RichText::new("103.247.12.45").color(TEXT_DARK));
+                            ui.end_row();
+                            ui.label(RichText::new("Request Time").color(TEXT_MUTED));
+                            ui.label(RichText::new("Today, 10:32 AM").color(TEXT_DARK));
+                            ui.end_row();
+                        });
+                });
+                ui.add_space(10.0);
+                ui.label(
+                    RichText::new("Allow the remote device to:")
+                        .strong()
+                        .size(13.0)
+                        .color(TEXT_DARK),
+                );
+                ui.horizontal(|ui| {
+                    ui.checkbox(&mut self.perm_view, "View Screen");
+                    ui.checkbox(&mut self.perm_control, "Control Input");
+                    ui.checkbox(&mut self.perm_file, "File Transfer");
+                });
+                ui.add_space(12.0);
+                ui.horizontal(|ui| {
+                    let deny = egui::Button::new(
+                        RichText::new("Deny").strong().color(ACCENT_RED),
+                    )
+                    .fill(ACCENT_RED_SOFT)
+                    .stroke(Stroke::new(1.0, Color32::from_rgb(252, 165, 165)))
+                    .min_size(Vec2::new(180.0, 40.0));
+                    if ui.add(deny).clicked() {
+                        self.show_incoming_modal = false;
+                    }
+                    ui.add_space(10.0);
+                    let accept = egui::Button::new(
+                        RichText::new("Accept").strong().color(Color32::WHITE),
+                    )
+                    .fill(GREEN_OK)
+                    .min_size(Vec2::new(180.0, 40.0));
+                    if ui.add(accept).clicked() {
+                        self.show_incoming_modal = false;
+                        self.screen = ViewScreen::ActiveSession;
+                    }
+                });
+                ui.add_space(8.0);
+                ui.checkbox(&mut self.remember_choice, "Remember my choice for this device");
+            });
+    }
+}
+
+impl eframe::App for DeskStreamNativeApp {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if self.copied_flash > 0.0 {
+            self.copied_flash = (self.copied_flash - ctx.input(|i| i.unstable_dt as f64)).max(0.0);
+            ctx.request_repaint();
+        }
+
+        // Light native desktop theme
+        let mut visuals = egui::Visuals::light();
+        visuals.panel_fill = BG_PAGE;
+        visuals.window_fill = BG_CARD;
+        ctx.set_visuals(visuals);
+
+        // Top bar for Active Session
+        if self.screen == ViewScreen::ActiveSession {
+            egui::TopBottomPanel::top("session_top")
+                .frame(
+                    Frame::none()
+                        .fill(BG_CARD)
+                        .stroke(Stroke::new(1.0, BORDER_LIGHT))
+                        .inner_margin(Margin::symmetric(14.0, 10.0)),
+                )
+                .show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new("DeskStream")
+                                .size(17.0)
+                                .strong()
+                                .color(TEXT_DARK),
+                        );
+                        ui.separator();
+                        ui.label(
+                            RichText::new(format!(
+                                "{}  |  {}  |  ● Connected",
+                                self.remote_id_input,
+                                if self.mode == ConnectMode::Desktop {
+                                    "Full Control"
+                                } else {
+                                    "View Only"
+                                }
+                            ))
+                            .size(13.0)
+                            .color(GREEN_OK),
+                        );
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            let end_btn = egui::Button::new(
+                                RichText::new("End Session").color(ACCENT_RED).strong(),
+                            )
+                            .fill(BG_CARD)
+                            .stroke(Stroke::new(1.0, Color32::from_rgb(252, 165, 165)))
+                            .min_size(Vec2::new(100.0, 30.0));
+                            if ui.add(end_btn).clicked() {
+                                self.screen = ViewScreen::Dashboard;
+                                self.status_text = "Ready for connections".to_string();
+                            }
+                            let _ = ui.button("Settings");
+                            let _ = ui.button("File Transfer");
+                            let _ = ui.button("Chat");
+                        });
+                    });
+                });
+        } else {
+            // Left sidebar for Dashboard
+            egui::SidePanel::left("sidebar")
+                .exact_width(220.0)
+                .resizable(false)
+                .frame(
+                    Frame::none()
+                        .fill(BG_CARD)
+                        .stroke(Stroke::new(1.0, BORDER_LIGHT))
+                        .inner_margin(Margin::same(14.0)),
+                )
+                .show(ctx, |ui| {
+                    self.render_sidebar(ui);
+                });
+
+            // Bottom status bar
+            egui::TopBottomPanel::bottom("status_bar")
+                .frame(
+                    Frame::none()
+                        .fill(BG_CARD)
+                        .stroke(Stroke::new(1.0, BORDER_LIGHT))
+                        .inner_margin(Margin::symmetric(14.0, 6.0)),
+                )
+                .show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new("Secure connection established.")
+                                .size(12.0)
+                                .color(TEXT_MUTED),
+                        );
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.label(
+                                RichText::new("Connection quality: Good")
+                                    .size(12.0)
+                                    .color(GREEN_OK),
+                            );
+                        });
+                    });
+                });
+        }
+
+        egui::CentralPanel::default()
+            .frame(Frame::none().fill(BG_PAGE).inner_margin(Margin::same(18.0)))
+            .show(ctx, |ui| match self.screen {
+                ViewScreen::Dashboard => self.render_dashboard(ui),
+                ViewScreen::ActiveSession => self.render_active_session(ui),
+            });
+
+        if self.show_incoming_modal {
+            self.render_incoming_modal(ctx);
+        }
+    }
+}
+
+fn main() -> eframe::Result<()> {
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("DeskStream")
+            .with_inner_size([1120.0, 680.0])
+            .with_min_inner_size([920.0, 560.0]),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "DeskStream",
+        options,
+        Box::new(|_cc| Ok(Box::new(DeskStreamNativeApp::default()))),
+    )
+}
