@@ -1,10 +1,15 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod platform;
 mod signaling;
+mod webrtc;
+mod webrtc_engine;
 
 use eframe::egui::{
     self, Align, Color32, Rounding, FontId, Frame, Layout, Margin, RichText, Stroke, Vec2,
 };
+use platform::frame_store::LatestFrameStore;
+use std::sync::Arc;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum NavTab {
@@ -70,6 +75,15 @@ struct DeskStreamNativeApp {
     chat_input: String,
     chat_messages: Vec<(String, String)>,
     recents: Vec<RecentSession>,
+    rt: Arc<tokio::runtime::Runtime>,
+    frame_store: Arc<LatestFrameStore>,
+    last_frame_seq: u64,
+    active_session_id: String,
+    webrtc_handle: Option<Arc<webrtc_engine::NativeWebRtcHandle>>,
+    webrtc_init_tx: std::sync::mpsc::Sender<Result<Arc<webrtc_engine::NativeWebRtcHandle>, String>>,
+    webrtc_init_rx: std::sync::mpsc::Receiver<Result<Arc<webrtc_engine::NativeWebRtcHandle>, String>>,
+    chat_in_tx: std::sync::mpsc::Sender<(String, String)>,
+    chat_in_rx: std::sync::mpsc::Receiver<(String, String)>,
 }
 
 fn load_local_identity() -> (String, String) {
@@ -120,6 +134,14 @@ impl Default for DeskStreamNativeApp {
         let canonical_id = local_id.replace(' ', "");
         let (signal_tx, signal_rx) =
             signaling::spawn_signaling_worker(canonical_id, local_alias.clone());
+        let rt = Arc::new(
+            tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()
+                .expect("tokio runtime"),
+        );
+        let (webrtc_init_tx, webrtc_init_rx) = std::sync::mpsc::channel();
+        let (chat_in_tx, chat_in_rx) = std::sync::mpsc::channel();
         Self {
             tab: NavTab::NewSession,
             screen: ViewScreen::Dashboard,
@@ -151,6 +173,15 @@ impl Default for DeskStreamNativeApp {
             chat_input: String::new(),
             chat_messages: Vec::new(),
             recents: Vec::new(),
+            rt,
+            frame_store: Arc::new(LatestFrameStore::default()),
+            last_frame_seq: 0,
+            active_session_id: String::new(),
+            webrtc_handle: None,
+            webrtc_init_tx,
+            webrtc_init_rx,
+            chat_in_tx,
+            chat_in_rx,
         }
     }
 }
@@ -731,10 +762,27 @@ impl eframe::App for DeskStreamNativeApp {
                 signaling::SignalEvent::PresenceStatus { target_id, online } => {
                     self.presence = Some((target_id, online));
                 }
-                signaling::SignalEvent::SessionAccepted { .. } => {
+                signaling::SignalEvent::SessionAccepted { session_id } => {
                     self.connect_msg = None;
                     self.status_text = "Session accepted".to_string();
+                    self.active_session_id = session_id.clone();
                     self.screen = ViewScreen::ActiveSession;
+                    self.remote_resolution = "Starting WebRTC viewer...".to_string();
+                    if let Some(old) = self.webrtc_handle.take() {
+                        old.stop();
+                    }
+                    let sig_tx = self.signal_tx.clone();
+                    let store = Arc::clone(&self.frame_store);
+                    let chat_tx = self.chat_in_tx.clone();
+                    let init_tx = self.webrtc_init_tx.clone();
+                    self.rt.spawn(async move {
+                        let res = webrtc_engine::start_viewer_session(
+                            session_id, sig_tx, store, chat_tx,
+                        )
+                        .await
+                        .map(Arc::new);
+                        let _ = init_tx.send(res);
+                    });
                 }
                 signaling::SignalEvent::SessionRejected => {
                     self.connect_msg =
@@ -763,9 +811,86 @@ impl eframe::App for DeskStreamNativeApp {
                         self.status_text = message;
                     }
                 }
-                signaling::SignalEvent::WebRtcOffer { .. }
-                | signaling::SignalEvent::WebRtcAnswer { .. }
-                | signaling::SignalEvent::WebRtcIce { .. } => {}
+                signaling::SignalEvent::WebRtcOffer { session_id, sdp } => {
+                    self.active_session_id = session_id.clone();
+                    self.screen = ViewScreen::ActiveSession;
+                    self.remote_resolution = "Sharing this screen...".to_string();
+                    if let Some(old) = self.webrtc_handle.take() {
+                        old.stop();
+                    }
+                    let sig_tx = self.signal_tx.clone();
+                    let chat_tx = self.chat_in_tx.clone();
+                    let init_tx = self.webrtc_init_tx.clone();
+                    let allow_control = self.perm_control;
+                    self.rt.spawn(async move {
+                        let res = webrtc_engine::start_host_session(
+                            session_id,
+                            sdp,
+                            sig_tx,
+                            chat_tx,
+                            allow_control,
+                        )
+                        .await
+                        .map(Arc::new);
+                        let _ = init_tx.send(res);
+                    });
+                }
+                signaling::SignalEvent::WebRtcAnswer { sdp, .. } => {
+                    if let Some(handle) = self.webrtc_handle.clone() {
+                        self.rt.spawn(async move {
+                            let _ = handle.set_remote_answer(sdp).await;
+                        });
+                    }
+                }
+                signaling::SignalEvent::WebRtcIce { candidate, .. } => {
+                    if let Some(handle) = self.webrtc_handle.clone() {
+                        self.rt.spawn(async move {
+                            let _ = handle.add_ice_candidate(candidate).await;
+                        });
+                    }
+                }
+            }
+        }
+        while let Ok(res) = self.webrtc_init_rx.try_recv() {
+            match res {
+                Ok(handle) => {
+                    self.webrtc_handle = Some(handle);
+                }
+                Err(e) => {
+                    self.remote_resolution = format!("WebRTC error: {e}");
+                }
+            }
+        }
+        while let Ok((sender, text)) = self.chat_in_rx.try_recv() {
+            self.chat_messages.push((sender, text));
+        }
+        if self.screen == ViewScreen::ActiveSession {
+            if let Some(raw) = self.frame_store.take_if_newer(self.last_frame_seq) {
+                if raw.len() >= 16 {
+                    let seq = u64::from_le_bytes(raw[0..8].try_into().unwrap_or([0; 8]));
+                    let w = u32::from_le_bytes(raw[8..12].try_into().unwrap_or([0; 4])) as usize;
+                    let h = u32::from_le_bytes(raw[12..16].try_into().unwrap_or([0; 4])) as usize;
+                    let pixels = &raw[16..];
+                    if w > 0 && h > 0 && pixels.len() >= w * h * 4 {
+                        self.last_frame_seq = seq;
+                        self.rendered_frames += 1;
+                        self.remote_resolution = format!("{w}x{h}");
+                        let image = egui::ColorImage::from_rgba_unmultiplied(
+                            [w, h],
+                            &pixels[..w * h * 4],
+                        );
+                        if let Some(tex) = &mut self.remote_texture {
+                            tex.set(image, egui::TextureOptions::LINEAR);
+                        } else {
+                            self.remote_texture = Some(ctx.load_texture(
+                                "remote_viewport",
+                                image,
+                                egui::TextureOptions::LINEAR,
+                            ));
+                        }
+                        ctx.request_repaint();
+                    }
+                }
             }
         }
         // Poll presence of the typed ID: on change, then every 5 s while it stays a valid ID.
@@ -842,6 +967,14 @@ impl eframe::App for DeskStreamNativeApp {
                             .stroke(Stroke::new(1.0, Color32::from_rgb(252, 165, 165)))
                             .min_size(Vec2::new(100.0, 30.0));
                             if ui.add(end_btn).clicked() {
+                                if let Some(h) = self.webrtc_handle.take() {
+                                    h.stop();
+                                }
+                                self.remote_texture = None;
+                                self.active_session_id.clear();
+                                self.last_frame_seq = 0;
+                                self.rendered_frames = 0;
+                                self.remote_resolution = "Waiting for remote frame...".to_string();
                                 self.screen = ViewScreen::Dashboard;
                                 self.status_text = "Ready for connections".to_string();
                             }
@@ -955,7 +1088,13 @@ impl eframe::App for DeskStreamNativeApp {
                             || (resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
                         if send && !self.chat_input.trim().is_empty() {
                             let msg = self.chat_input.trim().to_string();
-                            self.chat_messages.push((self.local_alias.clone(), msg));
+                            let sender = self.local_alias.clone();
+                            self.chat_messages.push((sender.clone(), msg.clone()));
+                            if let Some(h) = self.webrtc_handle.clone() {
+                                self.rt.spawn(async move {
+                                    h.send_chat_text(&sender, &msg).await;
+                                });
+                            }
                             self.chat_input.clear();
                         }
                     });
