@@ -140,50 +140,7 @@ impl Default for DeskStreamNativeApp {
             show_chat_panel: false,
             chat_input: String::new(),
             chat_messages: Vec::new(),
-            recents: vec![
-                RecentSession {
-                    name: "Office-PC",
-                    ip: "192.168.1.101",
-                    when: "Today, 10:30 AM",
-                    badge_color: Color32::from_rgb(56, 189, 248),
-                    badge_label: "PC",
-                },
-                RecentSession {
-                    name: "Dev-Laptop",
-                    ip: "192.168.1.105",
-                    when: "Yesterday, 05:15 PM",
-                    badge_color: Color32::from_rgb(248, 113, 113),
-                    badge_label: "DEV",
-                },
-                RecentSession {
-                    name: "Home-PC",
-                    ip: "192.168.1.111",
-                    when: "Yesterday, 11:20 AM",
-                    badge_color: Color32::from_rgb(34, 150, 56),
-                    badge_label: "HM",
-                },
-                RecentSession {
-                    name: "MacBook-Air",
-                    ip: "192.168.1.222",
-                    when: "20 Aug 2024",
-                    badge_color: Color32::from_rgb(234, 179, 8),
-                    badge_label: "MAC",
-                },
-                RecentSession {
-                    name: "Design-PC",
-                    ip: "192.168.1.120",
-                    when: "19 Aug 2024",
-                    badge_color: Color32::from_rgb(147, 51, 234),
-                    badge_label: "DS",
-                },
-                RecentSession {
-                    name: "Finance Laptop",
-                    ip: "192.168.1.130",
-                    when: "18 Aug 2024",
-                    badge_color: Color32::from_rgb(34, 184, 207),
-                    badge_label: "FIN",
-                },
-            ],
+            recents: Vec::new(),
         }
     }
 }
@@ -477,13 +434,16 @@ impl DeskStreamNativeApp {
                         .strong()
                         .color(TEXT_DARK),
                 );
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.link("Preview Incoming Request").clicked() {
-                        self.show_incoming_modal = true;
-                    }
-                });
             });
             ui.add_space(12.0);
+            if self.recents.is_empty() {
+                ui.label(
+                    RichText::new("No recent sessions yet. Enter a Remote ID above to connect.")
+                        .size(13.0)
+                        .color(TEXT_MUTED),
+                );
+                return;
+            }
             let mut clicked_target: Option<String> = None;
             egui::Grid::new("recent_sessions_grid")
                 .num_columns(3)
