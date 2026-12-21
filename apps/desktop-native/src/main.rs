@@ -1,3 +1,5 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 use eframe::egui::{
     self, Align, Color32, Rounding, FontId, Frame, Layout, Margin, RichText, Stroke, Vec2,
 };
