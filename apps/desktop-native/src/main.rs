@@ -358,9 +358,13 @@ impl DeskStreamNativeApp {
                 });
                 ui.add_space(10.0);
                 ui.label(
-                    RichText::new("● Ready for connections")
+                    RichText::new(format!("● {}", self.status_text))
                         .size(12.5)
-                        .color(GREEN_OK),
+                        .color(if self.signal_online {
+                            GREEN_OK
+                        } else {
+                            ACCENT_RED
+                        }),
                 );
             });
 
@@ -796,7 +800,7 @@ impl eframe::App for DeskStreamNativeApp {
                 .show(ctx, |ui| {
                     ui.horizontal(|ui| {
                         ui.label(
-                            RichText::new("Secure connection established.")
+                            RichText::new(&self.status_text)
                                 .size(12.0)
                                 .color(TEXT_MUTED),
                         );
