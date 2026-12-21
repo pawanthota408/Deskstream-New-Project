@@ -673,17 +673,8 @@ impl DeskStreamNativeApp {
                                     if img_rect.contains(pos) {
                                         let xn = ((pos.x - img_rect.left()) / img_rect.width()).clamp(0.0, 1.0) as f64;
                                         let yn = ((pos.y - img_rect.top()) / img_rect.height()).clamp(0.0, 1.0) as f64;
+                                        // Update viewer's independent cursor locally without hijacking the Host OS cursor.
                                         self.viewer_cursor_norm = Some((xn, yn));
-                                        if now - self.last_sent_move_time > 0.016 {
-                                            self.last_sent_move_time = now;
-                                            let hc = Arc::clone(&h);
-                                            self.rt.spawn(async move {
-                                                hc.send_input(&platform::input::RemoteInputEvent::MouseMove {
-                                                    x_norm: xn,
-                                                    y_norm: yn,
-                                                }).await;
-                                            });
-                                        }
                                     }
                                 }
                                 let events = ui.ctx().input(|i| i.events.clone());

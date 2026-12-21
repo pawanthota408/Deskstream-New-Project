@@ -101,6 +101,25 @@ impl RemoteInputController {
                 y_norm,
             } => {
                 let (dx, dy) = Self::map_normalized_coords(*x_norm, *y_norm);
+                // Move cursor first in a separate event so Windows reliably clicks at the target point.
+                let move_input = INPUT {
+                    r#type: INPUT_MOUSE,
+                    Anonymous: INPUT_0 {
+                        mi: MOUSEINPUT {
+                            dx,
+                            dy,
+                            mouseData: 0,
+                            dwFlags: MOUSEEVENTF_MOVE
+                                | MOUSEEVENTF_ABSOLUTE
+                                | MOUSEEVENTF_VIRTUALDESK,
+                            time: 0,
+                            dwExtraInfo: 0,
+                        },
+                    },
+                };
+                unsafe {
+                    let _ = SendInput(&[move_input], std::mem::size_of::<INPUT>() as i32);
+                }
                 let btn_flag = match button {
                     MouseButton::Left => MOUSEEVENTF_LEFTDOWN,
                     MouseButton::Right => MOUSEEVENTF_RIGHTDOWN,
@@ -110,13 +129,10 @@ impl RemoteInputController {
                     r#type: INPUT_MOUSE,
                     Anonymous: INPUT_0 {
                         mi: MOUSEINPUT {
-                            dx,
-                            dy,
+                            dx: 0,
+                            dy: 0,
                             mouseData: 0,
-                            dwFlags: btn_flag
-                                | MOUSEEVENTF_MOVE
-                                | MOUSEEVENTF_ABSOLUTE
-                                | MOUSEEVENTF_VIRTUALDESK,
+                            dwFlags: btn_flag,
                             time: 0,
                             dwExtraInfo: 0,
                         },
@@ -129,6 +145,24 @@ impl RemoteInputController {
                 y_norm,
             } => {
                 let (dx, dy) = Self::map_normalized_coords(*x_norm, *y_norm);
+                let move_input = INPUT {
+                    r#type: INPUT_MOUSE,
+                    Anonymous: INPUT_0 {
+                        mi: MOUSEINPUT {
+                            dx,
+                            dy,
+                            mouseData: 0,
+                            dwFlags: MOUSEEVENTF_MOVE
+                                | MOUSEEVENTF_ABSOLUTE
+                                | MOUSEEVENTF_VIRTUALDESK,
+                            time: 0,
+                            dwExtraInfo: 0,
+                        },
+                    },
+                };
+                unsafe {
+                    let _ = SendInput(&[move_input], std::mem::size_of::<INPUT>() as i32);
+                }
                 let btn_flag = match button {
                     MouseButton::Left => MOUSEEVENTF_LEFTUP,
                     MouseButton::Right => MOUSEEVENTF_RIGHTUP,
@@ -138,13 +172,10 @@ impl RemoteInputController {
                     r#type: INPUT_MOUSE,
                     Anonymous: INPUT_0 {
                         mi: MOUSEINPUT {
-                            dx,
-                            dy,
+                            dx: 0,
+                            dy: 0,
                             mouseData: 0,
-                            dwFlags: btn_flag
-                                | MOUSEEVENTF_MOVE
-                                | MOUSEEVENTF_ABSOLUTE
-                                | MOUSEEVENTF_VIRTUALDESK,
+                            dwFlags: btn_flag,
                             time: 0,
                             dwExtraInfo: 0,
                         },
