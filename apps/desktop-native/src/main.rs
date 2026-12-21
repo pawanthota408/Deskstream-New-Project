@@ -69,7 +69,7 @@ fn load_local_identity() -> (String, String) {
     let base = std::env::var("LOCALAPPDATA")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|_| std::env::temp_dir());
-    let path = base.join("Deskstream").join("device_id.json");
+    let path = base.join("Deskstream").join("native_device_id.json");
     if let Ok(raw) = std::fs::read_to_string(&path) {
         if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
             let id = v
