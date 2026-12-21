@@ -6,6 +6,29 @@ use tokio_tungstenite::{connect_async, tungstenite::Message};
 
 pub const SIGNALING_URL: &str = "wss://signal.friendssoftwaresolutions.in/ws";
 
+fn load_or_create_auth_token() -> String {
+    let base = std::env::var("LOCALAPPDATA")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| std::env::temp_dir());
+    let dir = base.join("Deskstream");
+    let path = dir.join("native_auth_token.txt");
+    if let Ok(tok) = std::fs::read_to_string(&path) {
+        let t = tok.trim();
+        if t.len() >= 16 && t.len() <= 256 {
+            return t.to_string();
+        }
+    }
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let pid = std::process::id() as u128;
+    let tok = format!("ds-native-{nanos:032x}-{pid:08x}");
+    let _ = std::fs::create_dir_all(&dir);
+    let _ = std::fs::write(&path, &tok);
+    tok
+}
+
 #[derive(Debug, Clone)]
 pub enum SignalStatus {
     Connecting,
@@ -78,15 +101,16 @@ pub fn spawn_signaling_worker(
                     match connect_async(SIGNALING_URL).await {
                         Ok((ws, _)) => {
                             let (mut write, mut read) = ws.split();
+                            let auth_token = load_or_create_auth_token();
                             let reg = serde_json::json!({
                                 "type": "register",
                                 "deviceId": device_id,
+                                "authToken": auth_token,
                                 "deviceName": device_name,
                                 "platform": "windows-native",
                             })
                             .to_string();
                             let _ = write.send(Message::Text(reg)).await;
-                            let _ = ev_tx.send(SignalEvent::Status(SignalStatus::Online));
                             loop {
                                 tokio::select! {
                                     Some(cmd) = cmd_rx.recv() => {
@@ -141,6 +165,13 @@ pub fn spawn_signaling_worker(
                                             Some(Ok(Message::Text(txt))) => {
                                                 if let Ok(v) = serde_json::from_str::<serde_json::Value>(&txt) {
                                                     match v.get("type").and_then(|t| t.as_str()) {
+                                                        Some("registered") => {
+                                                            let _ = ev_tx.send(SignalEvent::Status(SignalStatus::Online));
+                                                        }
+                                                        Some("error") => {
+                                                            let msg = v.get("message").or_else(|| v.get("code")).and_then(|x| x.as_str()).unwrap_or("Signaling error").to_string();
+                                                            let _ = ev_tx.send(SignalEvent::Status(SignalStatus::Offline(msg)));
+                                                        }
                                                         Some("session.incoming") => {
                                                             let sid = v.get("sessionId").or_else(|| v.get("session_id")).and_then(|x| x.as_str()).unwrap_or("").to_string();
                                                             let caller = v.get("callerId").or_else(|| v.get("from")).and_then(|x| x.as_str()).unwrap_or("Remote").to_string();

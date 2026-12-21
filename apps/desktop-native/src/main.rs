@@ -271,9 +271,13 @@ impl DeskStreamNativeApp {
                     ui.label(RichText::new("Your ID").size(11.0).color(TEXT_MUTED));
                     ui.add_space(6.0);
                     ui.label(
-                        RichText::new("● Ready for connections")
+                        RichText::new(format!("● {}", self.status_text))
                             .size(12.0)
-                            .color(GREEN_OK),
+                            .color(if self.signal_online {
+                                GREEN_OK
+                            } else {
+                                ACCENT_RED
+                            }),
                     );
                 });
             });
@@ -662,6 +666,7 @@ impl DeskStreamNativeApp {
 
 impl eframe::App for DeskStreamNativeApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        ctx.request_repaint_after(std::time::Duration::from_millis(250));
         while let Ok(ev) = self.signal_rx.try_recv() {
             match ev {
                 signaling::SignalEvent::Status(signaling::SignalStatus::Connecting) => {
