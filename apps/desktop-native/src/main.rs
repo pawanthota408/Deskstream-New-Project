@@ -44,8 +44,11 @@ struct DeskStreamNativeApp {
     editing_alias: bool,
     remote_id_input: String,
     status_text: String,
-    signal_rx: std::sync::mpsc::Receiver<signaling::SignalStatus>,
+    signal_tx: tokio::sync::mpsc::UnboundedSender<signaling::SignalCmd>,
+    signal_rx: std::sync::mpsc::Receiver<signaling::SignalEvent>,
     signal_online: bool,
+    incoming_session_id: String,
+    incoming_caller_id: String,
     show_incoming_modal: bool,
     perm_view: bool,
     perm_control: bool,
@@ -86,7 +89,8 @@ impl Default for DeskStreamNativeApp {
     fn default() -> Self {
         let (local_id, local_alias) = load_local_identity();
         let canonical_id = local_id.replace(' ', "");
-        let signal_rx = signaling::spawn_signaling_status_worker(canonical_id, local_alias.clone());
+        let (signal_tx, signal_rx) =
+            signaling::spawn_signaling_worker(canonical_id, local_alias.clone());
         Self {
             tab: NavTab::NewSession,
             screen: ViewScreen::Dashboard,
@@ -96,8 +100,11 @@ impl Default for DeskStreamNativeApp {
             editing_alias: false,
             remote_id_input: String::new(),
             status_text: "Connecting to signaling...".to_string(),
+            signal_tx,
             signal_rx,
             signal_online: false,
+            incoming_session_id: String::new(),
+            incoming_caller_id: "Remote".to_string(),
             show_incoming_modal: false,
             perm_view: true,
             perm_control: true,
@@ -360,9 +367,11 @@ impl DeskStreamNativeApp {
                     .rounding(Rounding::same(8.0))
                     .min_size(Vec2::new(108.0, 38.0));
                     if ui.add(connect_btn).clicked() && !self.remote_id_input.trim().is_empty() {
-                        self.status_text =
-                            format!("Connecting to {}...", self.remote_id_input.trim());
-                        self.screen = ViewScreen::ActiveSession;
+                        let target = self.remote_id_input.replace(' ', "");
+                        let _ = self.signal_tx.send(signaling::SignalCmd::RequestSession {
+                            target_id: target.clone(),
+                        });
+                        self.status_text = format!("Requesting connection to {target}...");
                     }
                 });
                 ui.add_space(18.0);
@@ -575,6 +584,11 @@ impl DeskStreamNativeApp {
                     .stroke(Stroke::new(1.0, Color32::from_rgb(252, 165, 165)))
                     .min_size(Vec2::new(180.0, 40.0));
                     if ui.add(deny).clicked() {
+                        if !self.incoming_session_id.is_empty() {
+                            let _ = self.signal_tx.send(signaling::SignalCmd::RejectSession {
+                                session_id: self.incoming_session_id.clone(),
+                            });
+                        }
                         self.show_incoming_modal = false;
                     }
                     ui.add_space(10.0);
@@ -584,6 +598,11 @@ impl DeskStreamNativeApp {
                     .fill(GREEN_OK)
                     .min_size(Vec2::new(180.0, 40.0));
                     if ui.add(accept).clicked() {
+                        if !self.incoming_session_id.is_empty() {
+                            let _ = self.signal_tx.send(signaling::SignalCmd::AcceptSession {
+                                session_id: self.incoming_session_id.clone(),
+                            });
+                        }
                         self.show_incoming_modal = false;
                         self.screen = ViewScreen::ActiveSession;
                     }
@@ -596,19 +615,34 @@ impl DeskStreamNativeApp {
 
 impl eframe::App for DeskStreamNativeApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        while let Ok(st) = self.signal_rx.try_recv() {
-            match st {
-                signaling::SignalStatus::Connecting => {
+        while let Ok(ev) = self.signal_rx.try_recv() {
+            match ev {
+                signaling::SignalEvent::Status(signaling::SignalStatus::Connecting) => {
                     self.signal_online = false;
                     self.status_text = "Connecting to signaling...".to_string();
                 }
-                signaling::SignalStatus::Online => {
+                signaling::SignalEvent::Status(signaling::SignalStatus::Online) => {
                     self.signal_online = true;
                     self.status_text = "Ready for connections".to_string();
                 }
-                signaling::SignalStatus::Offline(err) => {
+                signaling::SignalEvent::Status(signaling::SignalStatus::Offline(err)) => {
                     self.signal_online = false;
                     self.status_text = format!("Offline: {err}");
+                }
+                signaling::SignalEvent::IncomingSession {
+                    session_id,
+                    caller_id,
+                } => {
+                    self.incoming_session_id = session_id;
+                    self.incoming_caller_id = caller_id;
+                    self.show_incoming_modal = true;
+                }
+                signaling::SignalEvent::SessionAccepted { .. } => {
+                    self.status_text = "Session accepted".to_string();
+                    self.screen = ViewScreen::ActiveSession;
+                }
+                signaling::SignalEvent::SessionRejected => {
+                    self.status_text = "Connection request rejected".to_string();
                 }
             }
         }
