@@ -24,6 +24,18 @@ pub enum SignalEvent {
         session_id: String,
     },
     SessionRejected,
+    WebRtcOffer {
+        session_id: String,
+        sdp: String,
+    },
+    WebRtcAnswer {
+        session_id: String,
+        sdp: String,
+    },
+    WebRtcIce {
+        session_id: String,
+        candidate: serde_json::Value,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -31,6 +43,12 @@ pub enum SignalCmd {
     RequestSession { target_id: String },
     AcceptSession { session_id: String },
     RejectSession { session_id: String },
+    SendOffer { session_id: String, sdp: String },
+    SendAnswer { session_id: String, sdp: String },
+    SendIce {
+        session_id: String,
+        candidate: serde_json::Value,
+    },
 }
 
 pub fn spawn_signaling_worker(
@@ -91,6 +109,27 @@ pub fn spawn_signaling_worker(
                                                     "sessionId": session_id,
                                                 })
                                             }
+                                            SignalCmd::SendOffer { session_id, sdp } => {
+                                                serde_json::json!({
+                                                    "type": "webrtc.offer",
+                                                    "sessionId": session_id,
+                                                    "sdp": sdp,
+                                                })
+                                            }
+                                            SignalCmd::SendAnswer { session_id, sdp } => {
+                                                serde_json::json!({
+                                                    "type": "webrtc.answer",
+                                                    "sessionId": session_id,
+                                                    "sdp": sdp,
+                                                })
+                                            }
+                                            SignalCmd::SendIce { session_id, candidate } => {
+                                                serde_json::json!({
+                                                    "type": "webrtc.ice",
+                                                    "sessionId": session_id,
+                                                    "candidate": candidate,
+                                                })
+                                            }
                                         };
                                         let _ = write.send(Message::Text(payload.to_string())).await;
                                     }
@@ -113,6 +152,21 @@ pub fn spawn_signaling_worker(
                                                         }
                                                         Some("session.rejected") => {
                                                             let _ = ev_tx.send(SignalEvent::SessionRejected);
+                                                        }
+                                                        Some("webrtc.offer") => {
+                                                            let sid = v.get("sessionId").or_else(|| v.get("session_id")).and_then(|x| x.as_str()).unwrap_or("").to_string();
+                                                            let sdp = v.get("sdp").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                                                            let _ = ev_tx.send(SignalEvent::WebRtcOffer { session_id: sid, sdp });
+                                                        }
+                                                        Some("webrtc.answer") => {
+                                                            let sid = v.get("sessionId").or_else(|| v.get("session_id")).and_then(|x| x.as_str()).unwrap_or("").to_string();
+                                                            let sdp = v.get("sdp").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                                                            let _ = ev_tx.send(SignalEvent::WebRtcAnswer { session_id: sid, sdp });
+                                                        }
+                                                        Some("webrtc.ice") => {
+                                                            let sid = v.get("sessionId").or_else(|| v.get("session_id")).and_then(|x| x.as_str()).unwrap_or("").to_string();
+                                                            let cand = v.get("candidate").cloned().unwrap_or(serde_json::Value::Null);
+                                                            let _ = ev_tx.send(SignalEvent::WebRtcIce { session_id: sid, candidate: cand });
                                                         }
                                                         _ => {}
                                                     }
