@@ -44,6 +44,13 @@ struct DeskStreamNativeApp {
     editing_alias: bool,
     remote_id_input: String,
     status_text: String,
+    /// Feedback for the Connect button (kept separate from the local-device status line).
+    /// (text, is_error)
+    connect_msg: Option<(String, bool)>,
+    /// Last presence.status reply: (canonical target id, online)
+    presence: Option<(String, bool)>,
+    /// Last presence.lookup we sent: (canonical target id, egui time)
+    lookup_sent: Option<(String, f64)>,
     signal_tx: tokio::sync::mpsc::UnboundedSender<signaling::SignalCmd>,
     signal_rx: std::sync::mpsc::Receiver<signaling::SignalEvent>,
     signal_online: bool,
@@ -122,6 +129,9 @@ impl Default for DeskStreamNativeApp {
             editing_alias: false,
             remote_id_input: String::new(),
             status_text: "Connecting to signaling...".to_string(),
+            connect_msg: None,
+            presence: None,
+            lookup_sent: None,
             signal_tx,
             signal_rx,
             signal_online: false,
@@ -153,6 +163,18 @@ const BG_CARD: Color32 = Color32::WHITE;
 const BORDER_LIGHT: Color32 = Color32::from_rgb(226, 232, 240);
 const TEXT_DARK: Color32 = Color32::from_rgb(15, 23, 42);
 const TEXT_MUTED: Color32 = Color32::from_rgb(100, 116, 139);
+
+fn is_device_id(s: &str) -> bool {
+    s.len() == 9 && s.chars().all(|c| c.is_ascii_digit())
+}
+
+fn fmt_id(s: &str) -> String {
+    if is_device_id(s) {
+        format!("{} {} {}", &s[0..3], &s[3..6], &s[6..9])
+    } else {
+        s.to_string()
+    }
+}
 
 fn card_frame() -> Frame {
     Frame::none()
@@ -349,7 +371,9 @@ impl DeskStreamNativeApp {
                         .hint_text("Enter Remote ID")
                         .desired_width(ui.available_width() - 120.0)
                         .margin(Margin::symmetric(10.0, 10.0));
-                    ui.add(edit);
+                    if ui.add(edit).changed() {
+                        self.connect_msg = None;
+                    }
                     ui.add_space(8.0);
                     let connect_btn = egui::Button::new(
                         RichText::new("Connect  ->")
@@ -360,14 +384,63 @@ impl DeskStreamNativeApp {
                     .fill(ACCENT_RED)
                     .rounding(Rounding::same(8.0))
                     .min_size(Vec2::new(108.0, 38.0));
-                    if ui.add(connect_btn).clicked() && !self.remote_id_input.trim().is_empty() {
-                        let target = self.remote_id_input.replace(' ', "");
-                        let _ = self.signal_tx.send(signaling::SignalCmd::RequestSession {
-                            target_id: target.clone(),
-                        });
-                        self.status_text = format!("Requesting connection to {target}...");
+                    if ui.add(connect_btn).clicked() {
+                        let target: String = self
+                            .remote_id_input
+                            .chars()
+                            .filter(|c| !c.is_whitespace())
+                            .collect();
+                        if target.is_empty() {
+                            self.connect_msg =
+                                Some(("Enter the remote Device ID first.".into(), true));
+                        } else if target == self.local_id.replace(' ', "") {
+                            self.connect_msg =
+                                Some(("That is this device's own ID.".into(), true));
+                        } else if !self.signal_online {
+                            self.connect_msg = Some((
+                                "Not connected to the signaling server yet. Wait for the green status.".into(),
+                                true,
+                            ));
+                        } else {
+                            let _ = self.signal_tx.send(signaling::SignalCmd::RequestSession {
+                                target_id: target.clone(),
+                            });
+                            self.connect_msg =
+                                Some((format!("Requesting connection to {}...", fmt_id(&target)), false));
+                        }
                     }
                 });
+                // Live presence of the typed ID (answered by the server's presence.lookup)
+                {
+                    let target: String = self
+                        .remote_id_input
+                        .chars()
+                        .filter(|c| !c.is_whitespace())
+                        .collect();
+                    if is_device_id(&target) {
+                        ui.add_space(6.0);
+                        let (text, color) = match &self.presence {
+                            Some((t, true)) if *t == target => {
+                                ("● Device is online and ready".to_string(), GREEN_OK)
+                            }
+                            Some((t, false)) if *t == target => (
+                                "● Device is offline. Open DeskStream on it and check its ID."
+                                    .to_string(),
+                                ACCENT_RED,
+                            ),
+                            _ => ("● Checking device...".to_string(), TEXT_MUTED),
+                        };
+                        ui.label(RichText::new(text).size(12.5).color(color));
+                    }
+                    if let Some((msg, is_err)) = &self.connect_msg {
+                        ui.add_space(4.0);
+                        ui.label(
+                            RichText::new(msg.as_str())
+                                .size(12.5)
+                                .color(if *is_err { ACCENT_RED } else { TEXT_MUTED }),
+                        );
+                    }
+                }
                 ui.add_space(18.0);
                 ui.columns(2, |mcols| {
                     let desktop_active = self.mode == ConnectMode::Desktop;
@@ -649,19 +722,74 @@ impl eframe::App for DeskStreamNativeApp {
                     self.incoming_caller_id = caller_id;
                     self.show_incoming_modal = true;
                 }
+                signaling::SignalEvent::SessionPending { target_id } => {
+                    self.connect_msg = Some((
+                        format!("Waiting for {} to accept...", fmt_id(&target_id)),
+                        false,
+                    ));
+                }
+                signaling::SignalEvent::PresenceStatus { target_id, online } => {
+                    self.presence = Some((target_id, online));
+                }
                 signaling::SignalEvent::SessionAccepted { .. } => {
+                    self.connect_msg = None;
                     self.status_text = "Session accepted".to_string();
                     self.screen = ViewScreen::ActiveSession;
                 }
                 signaling::SignalEvent::SessionRejected => {
-                    self.status_text = "Connection request rejected".to_string();
+                    self.connect_msg =
+                        Some(("The remote device declined the request.".into(), true));
                 }
-                signaling::SignalEvent::ServerError(msg) => {
-                    self.status_text = msg;
+                signaling::SignalEvent::ServerError { code, message } => {
+                    if code == "TARGET_OFFLINE" {
+                        let t: String = self
+                            .remote_id_input
+                            .chars()
+                            .filter(|c| !c.is_whitespace())
+                            .collect();
+                        self.connect_msg = Some((
+                            format!(
+                                "Device {} is offline or not registered. Check the ID and that DeskStream is running on it.",
+                                fmt_id(&t)
+                            ),
+                            true,
+                        ));
+                        self.presence = Some((t, false));
+                    } else if self.signal_online {
+                        // Errors about a request must not overwrite the local device status.
+                        self.connect_msg = Some((message, true));
+                    } else {
+                        // Registration problems (INVALID_CREDENTIALS, RATE_LIMITED, ...)
+                        self.status_text = message;
+                    }
                 }
                 signaling::SignalEvent::WebRtcOffer { .. }
                 | signaling::SignalEvent::WebRtcAnswer { .. }
                 | signaling::SignalEvent::WebRtcIce { .. } => {}
+            }
+        }
+        // Poll presence of the typed ID: on change, then every 5 s while it stays a valid ID.
+        {
+            let target: String = self
+                .remote_id_input
+                .chars()
+                .filter(|c| !c.is_whitespace())
+                .collect();
+            let now = ctx.input(|i| i.time);
+            if self.signal_online && is_device_id(&target) {
+                let due = match &self.lookup_sent {
+                    Some((t, at)) => *t != target || now - *at > 5.0,
+                    None => true,
+                };
+                if due {
+                    let _ = self.signal_tx.send(signaling::SignalCmd::LookupPresence {
+                        target_id: target.clone(),
+                    });
+                    self.lookup_sent = Some((target, now));
+                }
+            } else {
+                self.lookup_sent = None;
+                self.presence = None;
             }
         }
         if self.copied_flash > 0.0 {

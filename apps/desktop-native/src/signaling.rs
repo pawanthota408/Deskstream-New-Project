@@ -47,7 +47,20 @@ pub enum SignalEvent {
         session_id: String,
     },
     SessionRejected,
-    ServerError(String),
+    /// Server-side error. `code` is e.g. TARGET_OFFLINE, INVALID_CREDENTIALS, RATE_LIMITED.
+    ServerError {
+        code: String,
+        message: String,
+    },
+    /// Server accepted our session.request and notified the target.
+    SessionPending {
+        target_id: String,
+    },
+    /// Reply to presence.lookup.
+    PresenceStatus {
+        target_id: String,
+        online: bool,
+    },
     WebRtcOffer {
         session_id: String,
         sdp: String,
@@ -65,6 +78,7 @@ pub enum SignalEvent {
 #[derive(Debug, Clone)]
 pub enum SignalCmd {
     RequestSession { target_id: String },
+    LookupPresence { target_id: String },
     AcceptSession { session_id: String },
     RejectSession { session_id: String },
     SendOffer { session_id: String, sdp: String },
@@ -123,6 +137,12 @@ pub fn spawn_signaling_worker(
                                                     "targetId": target_id,
                                                 })
                                             }
+                                            SignalCmd::LookupPresence { target_id } => {
+                                                serde_json::json!({
+                                                    "type": "presence.lookup",
+                                                    "targetId": target_id,
+                                                })
+                                            }
                                             SignalCmd::AcceptSession { session_id } => {
                                                 serde_json::json!({
                                                     "type": "session.accept",
@@ -171,8 +191,18 @@ pub fn spawn_signaling_worker(
                                                             let _ = ev_tx.send(SignalEvent::Status(SignalStatus::Online));
                                                         }
                                                         Some("error") => {
-                                                            let msg = v.get("message").or_else(|| v.get("code")).and_then(|x| x.as_str()).unwrap_or("Signaling error").to_string();
-                                                            let _ = ev_tx.send(SignalEvent::ServerError(msg));
+                                                            let code = v.get("code").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                                                            let message = v.get("message").or_else(|| v.get("code")).and_then(|x| x.as_str()).unwrap_or("Signaling error").to_string();
+                                                            let _ = ev_tx.send(SignalEvent::ServerError { code, message });
+                                                        }
+                                                        Some("session.pending") => {
+                                                            let target_id = v.get("targetId").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                                                            let _ = ev_tx.send(SignalEvent::SessionPending { target_id });
+                                                        }
+                                                        Some("presence.status") => {
+                                                            let target_id = v.get("targetId").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                                                            let online = v.get("online").and_then(|x| x.as_bool()).unwrap_or(false);
+                                                            let _ = ev_tx.send(SignalEvent::PresenceStatus { target_id, online });
                                                         }
                                                         Some("session.incoming") => {
                                                             let sid = v.get("sessionId").or_else(|| v.get("session_id")).and_then(|x| x.as_str()).unwrap_or("").to_string();
