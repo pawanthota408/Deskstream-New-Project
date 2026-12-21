@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod core;
+mod file_transfer;
 mod platform;
 mod signaling;
 mod webrtc;
@@ -92,6 +93,15 @@ struct DeskStreamNativeApp {
     webrtc_init_rx: std::sync::mpsc::Receiver<Result<Arc<webrtc_engine::NativeWebRtcHandle>, String>>,
     chat_in_tx: std::sync::mpsc::Sender<(String, String)>,
     chat_in_rx: std::sync::mpsc::Receiver<(String, String)>,
+    /// File/folder transfer state
+    show_file_menu: bool,
+    incoming_file: Option<(String, String, bool, u64)>, // (id, name, is_folder, size)
+    active_recv_file: Option<(String, String, bool, std::path::PathBuf, std::fs::File, u64)>,
+    pending_send_file: Option<(String, std::path::PathBuf, bool)>, // (id, path_or_zip, is_temp_zip)
+    file_status: Option<String>,
+    /// Distinct viewer cursor position (normalized 0..1)
+    viewer_cursor_norm: Option<(f64, f64)>,
+    last_sent_move_time: f64,
 }
 
 fn load_local_identity() -> (String, String) {
@@ -195,6 +205,13 @@ impl Default for DeskStreamNativeApp {
             webrtc_init_rx,
             chat_in_tx,
             chat_in_rx,
+            show_file_menu: false,
+            incoming_file: None,
+            active_recv_file: None,
+            pending_send_file: None,
+            file_status: None,
+            viewer_cursor_norm: None,
+            last_sent_move_time: 0.0,
         }
     }
 }
@@ -640,9 +657,92 @@ impl DeskStreamNativeApp {
                         1.0
                     };
                     let draw_size = tex_size * scale;
+                    let mut img_rect = egui::Rect::NOTHING;
                     ui.centered_and_justified(|ui| {
-                        ui.add(egui::Image::new(tex).fit_to_exact_size(draw_size));
+                        let resp = ui.add(
+                            egui::Image::new(tex)
+                                .fit_to_exact_size(draw_size)
+                                .sense(egui::Sense::click_and_drag()),
+                        );
+                        img_rect = resp.rect;
+                        // Capture viewer mouse & keyboard input when controlling the host
+                        if self.is_caller && self.mode == ConnectMode::Desktop && img_rect.width() > 1.0 && img_rect.height() > 1.0 {
+                            if let Some(h) = self.webrtc_handle.clone() {
+                                let now = ui.ctx().input(|i| i.time);
+                                if let Some(pos) = ui.ctx().input(|i| i.pointer.hover_pos()) {
+                                    if img_rect.contains(pos) {
+                                        let xn = ((pos.x - img_rect.left()) / img_rect.width()).clamp(0.0, 1.0) as f64;
+                                        let yn = ((pos.y - img_rect.top()) / img_rect.height()).clamp(0.0, 1.0) as f64;
+                                        self.viewer_cursor_norm = Some((xn, yn));
+                                        if now - self.last_sent_move_time > 0.016 {
+                                            self.last_sent_move_time = now;
+                                            let hc = Arc::clone(&h);
+                                            self.rt.spawn(async move {
+                                                hc.send_input(&platform::input::RemoteInputEvent::MouseMove {
+                                                    x_norm: xn,
+                                                    y_norm: yn,
+                                                }).await;
+                                            });
+                                        }
+                                    }
+                                }
+                                let events = ui.ctx().input(|i| i.events.clone());
+                                for ev in events {
+                                    match ev {
+                                        egui::Event::PointerButton { pos, button, pressed, .. } if img_rect.contains(pos) => {
+                                            let xn = ((pos.x - img_rect.left()) / img_rect.width()).clamp(0.0, 1.0) as f64;
+                                            let yn = ((pos.y - img_rect.top()) / img_rect.height()).clamp(0.0, 1.0) as f64;
+                                            let btn = match button {
+                                                egui::PointerButton::Primary => platform::input::MouseButton::Left,
+                                                egui::PointerButton::Secondary => platform::input::MouseButton::Right,
+                                                egui::PointerButton::Middle => platform::input::MouseButton::Middle,
+                                                _ => continue,
+                                            };
+                                            let inp = if pressed {
+                                                platform::input::RemoteInputEvent::MouseDown { button: btn, x_norm: xn, y_norm: yn }
+                                            } else {
+                                                platform::input::RemoteInputEvent::MouseUp { button: btn, x_norm: xn, y_norm: yn }
+                                            };
+                                            let hc = Arc::clone(&h);
+                                            self.rt.spawn(async move { hc.send_input(&inp).await; });
+                                        }
+                                        egui::Event::MouseWheel { delta, .. } => {
+                                            let dy = (delta.y * 4.0) as i32;
+                                            if dy != 0 {
+                                                let hc = Arc::clone(&h);
+                                                self.rt.spawn(async move {
+                                                    hc.send_input(&platform::input::RemoteInputEvent::MouseWheel { delta_y: dy }).await;
+                                                });
+                                            }
+                                        }
+                                        egui::Event::Key { key, pressed, .. } if !self.show_chat_panel => {
+                                            if let Some(vk) = egui_key_to_vk(key) {
+                                                let inp = if pressed {
+                                                    platform::input::RemoteInputEvent::KeyDown { vk_code: vk }
+                                                } else {
+                                                    platform::input::RemoteInputEvent::KeyUp { vk_code: vk }
+                                                };
+                                                let hc = Arc::clone(&h);
+                                                self.rt.spawn(async move { hc.send_input(&inp).await; });
+                                            }
+                                        }
+                                        _ => {}
+                                    }
+                                }
+                            }
+                        }
                     });
+                    // Draw distinct blue viewer cursor overlay (separate from host OS cursor)
+                    if self.is_caller && self.mode == ConnectMode::Desktop && img_rect.width() > 1.0 {
+                        if let Some((xn, yn)) = self.viewer_cursor_norm {
+                            let cx = img_rect.left() + (xn as f32) * img_rect.width();
+                            let cy = img_rect.top() + (yn as f32) * img_rect.height();
+                            let p = egui::pos2(cx, cy);
+                            let painter = ui.painter();
+                            painter.circle_stroke(p, 7.0, Stroke::new(2.0_f32, Color32::from_rgb(59, 130, 246)));
+                            painter.circle_filled(p, 2.5, Color32::WHITE);
+                        }
+                    }
                 } else {
                     ui.centered_and_justified(|ui| {
                         ui.label(
@@ -679,16 +779,10 @@ impl DeskStreamNativeApp {
                         .spacing([24.0, 6.0])
                         .show(ui, |ui| {
                             ui.label(RichText::new("Remote Device").color(TEXT_MUTED));
-                            ui.label(RichText::new("Sayan-Workstation").strong().color(TEXT_DARK));
+                            ui.label(RichText::new("DeskStream Peer").strong().color(TEXT_DARK));
                             ui.end_row();
                             ui.label(RichText::new("Remote ID").color(TEXT_MUTED));
-                            ui.label(RichText::new("875 621 389").strong().color(ACCENT_RED));
-                            ui.end_row();
-                            ui.label(RichText::new("IP Address").color(TEXT_MUTED));
-                            ui.label(RichText::new("103.247.12.45").color(TEXT_DARK));
-                            ui.end_row();
-                            ui.label(RichText::new("Request Time").color(TEXT_MUTED));
-                            ui.label(RichText::new("Today, 10:32 AM").color(TEXT_DARK));
+                            ui.label(RichText::new(fmt_id(&self.incoming_caller_id)).strong().color(ACCENT_RED));
                             ui.end_row();
                         });
                 });
@@ -930,7 +1024,88 @@ impl eframe::App for DeskStreamNativeApp {
             }
         }
         while let Ok((sender, text)) = self.chat_in_rx.try_recv() {
-            self.chat_messages.push((sender, text));
+            if sender == "__FILE__" {
+                if let Ok(val) = serde_json::from_str::<serde_json::Value>(&text) {
+                    match val.get("type").and_then(|v| v.as_str()) {
+                        Some("file.offer") => {
+                            let id = val.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                            let name = val.get("name").and_then(|v| v.as_str()).unwrap_or("file").to_string();
+                            let is_folder = val.get("is_folder").and_then(|v| v.as_bool()).unwrap_or(false);
+                            let size = val.get("size").and_then(|v| v.as_u64()).unwrap_or(0);
+                            self.incoming_file = Some((id, name, is_folder, size));
+                        }
+                        Some("file.accept") => {
+                            let id = val.get("id").and_then(|v| v.as_str()).unwrap_or("");
+                            if let Some((pid, path, is_temp_zip)) = self.pending_send_file.take() {
+                                if pid == id {
+                                    if let Some(h) = self.webrtc_handle.clone() {
+                                        self.file_status = Some("Sending...".to_string());
+                                        let id_c = pid.clone();
+                                        self.rt.spawn(async move {
+                                            use std::io::Read;
+                                            if let Ok(mut f) = std::fs::File::open(&path) {
+                                                let mut buf = vec![0u8; file_transfer::CHUNK_SIZE];
+                                                loop {
+                                                    match f.read(&mut buf) {
+                                                        Ok(0) => break,
+                                                        Ok(n) => {
+                                                            let b64 = file_transfer::base64_encode(&buf[..n]);
+                                                            h.send_json(serde_json::json!({
+                                                                "type": "file.chunk",
+                                                                "id": id_c,
+                                                                "data": b64,
+                                                            })).await;
+                                                        }
+                                                        Err(_) => break,
+                                                    }
+                                                }
+                                            }
+                                            h.send_json(serde_json::json!({
+                                                "type": "file.done",
+                                                "id": id_c,
+                                            })).await;
+                                            if is_temp_zip {
+                                                let _ = std::fs::remove_file(&path);
+                                            }
+                                        });
+                                    }
+                                }
+                            }
+                        }
+                        Some("file.reject") => {
+                            self.pending_send_file = None;
+                            self.file_status = Some("Transfer declined by receiver.".to_string());
+                        }
+                        Some("file.chunk") => {
+                            if let Some(b64) = val.get("data").and_then(|v| v.as_str()) {
+                                if let Ok(bytes) = file_transfer::base64_decode(b64) {
+                                    if let Some((_, _, _, _, file, written)) = self.active_recv_file.as_mut() {
+                                        use std::io::Write;
+                                        let _ = file.write_all(&bytes);
+                                        *written += bytes.len() as u64;
+                                    }
+                                }
+                            }
+                        }
+                        Some("file.done") => {
+                            if let Some((_id, name, is_folder, dest, file, written)) = self.active_recv_file.take() {
+                                drop(file);
+                                if is_folder {
+                                    if let Some(extract_dir) = file_transfer::pick_save_folder() {
+                                        let _ = file_transfer::unzip_to_folder(&dest, &extract_dir);
+                                        self.file_status = Some(format!("Folder received to {}", extract_dir.display()));
+                                    }
+                                } else {
+                                    self.file_status = Some(format!("Saved {name} ({} KB)", written / 1024));
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            } else {
+                self.chat_messages.push((sender, text));
+            }
         }
         if self.screen == ViewScreen::ActiveSession {
             if let Some(raw) = self.frame_store.take_if_newer(self.last_frame_seq) {
@@ -1054,7 +1229,9 @@ impl eframe::App for DeskStreamNativeApp {
                                 self.status_text = "Ready for connections".to_string();
                             }
                             let _ = ui.button("Settings");
-                            let _ = ui.button("File Transfer");
+                            if ui.button("File Transfer").clicked() {
+                                self.show_file_menu = !self.show_file_menu;
+                            }
                             if ui
                                 .button(if self.fit_mode_fill {
                                     "Screen Fit: ON"
@@ -1164,45 +1341,203 @@ impl eframe::App for DeskStreamNativeApp {
 
         if self.screen == ViewScreen::ActiveSession && self.show_chat_panel {
             egui::SidePanel::right("native_chat_panel")
-                .exact_width(300.0)
+                .exact_width(320.0)
                 .resizable(false)
                 .frame(
                     Frame::none()
-                        .fill(BG_CARD)
+                        .fill(BG_PAGE)
                         .stroke(Stroke::new(1.0_f32, BORDER_LIGHT))
                         .inner_margin(Margin::same(12.0)),
                 )
                 .show(ctx, |ui| {
-                    ui.label(RichText::new("Session Chat").strong().size(15.0).color(TEXT_DARK));
-                    ui.separator();
-                    egui::ScrollArea::vertical()
-                        .max_height(ui.available_height() - 56.0)
-                        .show(ui, |ui| {
-                            if self.chat_messages.is_empty() {
-                                ui.label(RichText::new("No messages yet.").color(TEXT_MUTED));
-                            }
-                            for (sender, text) in &self.chat_messages {
-                                ui.label(RichText::new(format!("{sender}: {text}")).color(TEXT_DARK));
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Session Chat").strong().size(15.0).color(TEXT_DARK));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if ui.small_button("X").clicked() {
+                                self.show_chat_panel = false;
                             }
                         });
-                    ui.horizontal(|ui| {
-                        let resp = ui.add(
-                            egui::TextEdit::singleline(&mut self.chat_input)
-                                .hint_text("Type a message...")
-                                .desired_width(200.0),
-                        );
-                        let send = ui.button("Send").clicked()
-                            || (resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
-                        if send && !self.chat_input.trim().is_empty() {
-                            let msg = self.chat_input.trim().to_string();
-                            let sender = self.local_alias.clone();
-                            self.chat_messages.push((sender.clone(), msg.clone()));
-                            if let Some(h) = self.webrtc_handle.clone() {
-                                self.rt.spawn(async move {
-                                    h.send_chat_text(&sender, &msg).await;
+                    });
+                    ui.add_space(4.0);
+                    ui.separator();
+                    ui.add_space(6.0);
+                    egui::ScrollArea::vertical()
+                        .stick_to_bottom(true)
+                        .max_height(ui.available_height() - 62.0)
+                        .show(ui, |ui| {
+                            if self.chat_messages.is_empty() {
+                                ui.vertical_centered(|ui| {
+                                    ui.add_space(40.0);
+                                    ui.label(RichText::new("No messages yet").strong().color(TEXT_MUTED));
+                                    ui.label(RichText::new("Say hello to start chatting").size(12.0).color(TEXT_MUTED));
                                 });
                             }
-                            self.chat_input.clear();
+                            for (sender, text) in &self.chat_messages {
+                                let is_me = sender == &self.local_alias;
+                                ui.with_layout(
+                                    if is_me { Layout::right_to_left(Align::TOP) } else { Layout::left_to_right(Align::TOP) },
+                                    |ui| {
+                                        let bg = if is_me { ACCENT_RED } else { BG_CARD };
+                                        let fg = if is_me { Color32::WHITE } else { TEXT_DARK };
+                                        let border = if is_me { ACCENT_RED } else { BORDER_LIGHT };
+                                        Frame::none()
+                                            .fill(bg)
+                                            .stroke(Stroke::new(1.0_f32, border))
+                                            .rounding(Rounding::same(10.0))
+                                            .inner_margin(Margin::symmetric(10.0, 7.0))
+                                            .show(ui, |ui| {
+                                                ui.set_max_width(230.0);
+                                                ui.vertical(|ui| {
+                                                    if !is_me {
+                                                        ui.label(RichText::new(sender).size(10.5).strong().color(TEXT_MUTED));
+                                                    }
+                                                    ui.label(RichText::new(text).size(13.0).color(fg));
+                                                });
+                                            });
+                                    },
+                                );
+                                ui.add_space(6.0);
+                            }
+                        });
+                    ui.add_space(4.0);
+                    Frame::none()
+                        .fill(BG_CARD)
+                        .stroke(Stroke::new(1.0_f32, BORDER_LIGHT))
+                        .rounding(Rounding::same(10.0))
+                        .inner_margin(Margin::symmetric(8.0, 6.0))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                let resp = ui.add(
+                                    egui::TextEdit::singleline(&mut self.chat_input)
+                                        .frame(false)
+                                        .hint_text("Type a message...")
+                                        .desired_width(215.0),
+                                );
+                                let send = ui
+                                    .add(
+                                        egui::Button::new(RichText::new("Send").strong().color(Color32::WHITE))
+                                            .fill(ACCENT_RED)
+                                            .rounding(Rounding::same(6.0)),
+                                    )
+                                    .clicked()
+                                    || (resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
+                                if send && !self.chat_input.trim().is_empty() {
+                                    let msg = self.chat_input.trim().to_string();
+                                    let sender = self.local_alias.clone();
+                                    self.chat_messages.push((sender.clone(), msg.clone()));
+                                    if let Some(h) = self.webrtc_handle.clone() {
+                                        self.rt.spawn(async move {
+                                            h.send_chat_text(&sender, &msg).await;
+                                        });
+                                    }
+                                    self.chat_input.clear();
+                                }
+                            });
+                        });
+                });
+        }
+
+        if self.screen == ViewScreen::ActiveSession && self.show_file_menu {
+            egui::Window::new("File Transfer")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::RIGHT_TOP, [-16.0, 56.0])
+                .show(ctx, |ui| {
+                    ui.label(RichText::new("Send any file or folder to the remote device.").size(12.0).color(TEXT_MUTED));
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        if ui.button("Send File...").clicked() {
+                            self.show_file_menu = false;
+                            if let Some(path) = file_transfer::pick_file() {
+                                let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file").to_string();
+                                let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+                                let id = format!("ft-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0));
+                                self.pending_send_file = Some((id.clone(), path, false));
+                                self.file_status = Some(format!("Waiting for receiver to accept {name}..."));
+                                if let Some(h) = self.webrtc_handle.clone() {
+                                    self.rt.spawn(async move {
+                                        h.send_json(serde_json::json!({
+                                            "type": "file.offer",
+                                            "id": id,
+                                            "name": name,
+                                            "is_folder": false,
+                                            "size": size,
+                                        })).await;
+                                    });
+                                }
+                            }
+                        }
+                        if ui.button("Send Folder...").clicked() {
+                            self.show_file_menu = false;
+                            if let Some(folder) = file_transfer::pick_folder() {
+                                if let Ok((zip_path, zip_name)) = file_transfer::zip_folder_to_temp(&folder) {
+                                    let size = std::fs::metadata(&zip_path).map(|m| m.len()).unwrap_or(0);
+                                    let id = format!("ft-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0));
+                                    self.pending_send_file = Some((id.clone(), zip_path, true));
+                                    self.file_status = Some(format!("Waiting for receiver to accept {zip_name}..."));
+                                    if let Some(h) = self.webrtc_handle.clone() {
+                                        self.rt.spawn(async move {
+                                            h.send_json(serde_json::json!({
+                                                "type": "file.offer",
+                                                "id": id,
+                                                "name": zip_name,
+                                                "is_folder": true,
+                                                "size": size,
+                                            })).await;
+                                        });
+                                    }
+                                }
+                            }
+                        }
+                    });
+                    if let Some(st) = &self.file_status {
+                        ui.add_space(6.0);
+                        ui.label(RichText::new(st).size(11.5).color(TEXT_MUTED));
+                    }
+                });
+        }
+
+        if let Some((fid, fname, is_folder, fsize)) = self.incoming_file.clone() {
+            egui::Window::new("Incoming File Transfer")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                .show(ctx, |ui| {
+                    ui.label(RichText::new(format!("{} wants to send: {}", if is_folder { "Folder" } else { "File" }, fname)).strong());
+                    ui.label(RichText::new(format!("Size: {} KB", fsize / 1024)).size(12.0).color(TEXT_MUTED));
+                    ui.add_space(10.0);
+                    ui.horizontal(|ui| {
+                        if ui.button("Deny").clicked() {
+                            self.incoming_file = None;
+                            let fid_r = fid.clone();
+                            if let Some(h) = self.webrtc_handle.clone() {
+                                self.rt.spawn(async move {
+                                    h.send_json(serde_json::json!({ "type": "file.reject", "id": fid_r })).await;
+                                });
+                            }
+                        }
+                        if ui.button("Accept & Save...").clicked() {
+                            self.incoming_file = None;
+                            let dest = if is_folder {
+                                Some(std::env::temp_dir().join(format!("deskstream_recv_{fid}.zip")))
+                            } else {
+                                file_transfer::pick_save_file(&fname)
+                            };
+                            if let Some(dest_path) = dest {
+                                if let Ok(file) = std::fs::File::create(&dest_path) {
+                                    self.active_recv_file = Some((fid.clone(), fname, is_folder, dest_path, file, 0));
+                                    self.file_status = Some("Receiving...".to_string());
+                                    if let Some(h) = self.webrtc_handle.clone() {
+                                        self.rt.spawn(async move {
+                                            h.send_json(serde_json::json!({ "type": "file.accept", "id": fid })).await;
+                                        });
+                                    }
+                                }
+                            } else if let Some(h) = self.webrtc_handle.clone() {
+                                self.rt.spawn(async move {
+                                    h.send_json(serde_json::json!({ "type": "file.reject", "id": fid })).await;
+                                });
+                            }
                         }
                     });
                 });
@@ -1212,6 +1547,24 @@ impl eframe::App for DeskStreamNativeApp {
             self.render_incoming_modal(ctx);
         }
     }
+}
+
+fn egui_key_to_vk(key: egui::Key) -> Option<u16> {
+    use egui::Key::*;
+    Some(match key {
+        A => 0x41, B => 0x42, C => 0x43, D => 0x44, E => 0x45, F => 0x46, G => 0x47,
+        H => 0x48, I => 0x49, J => 0x4A, K => 0x4B, L => 0x4C, M => 0x4D, N => 0x4E,
+        O => 0x4F, P => 0x50, Q => 0x51, R => 0x52, S => 0x53, T => 0x54, U => 0x55,
+        V => 0x56, W => 0x57, X => 0x58, Y => 0x59, Z => 0x5A,
+        Num0 => 0x30, Num1 => 0x31, Num2 => 0x32, Num3 => 0x33, Num4 => 0x34,
+        Num5 => 0x35, Num6 => 0x36, Num7 => 0x37, Num8 => 0x38, Num9 => 0x39,
+        Space => 0x20, Enter => 0x0D, Backspace => 0x08, Tab => 0x09, Escape => 0x1B,
+        Delete => 0x2E, ArrowLeft => 0x25, ArrowUp => 0x26, ArrowRight => 0x27, ArrowDown => 0x28,
+        Home => 0x24, End => 0x23, PageUp => 0x21, PageDown => 0x22,
+        F1 => 0x70, F2 => 0x71, F3 => 0x72, F4 => 0x73, F5 => 0x74, F6 => 0x75,
+        F7 => 0x76, F8 => 0x77, F9 => 0x78, F10 => 0x79, F11 => 0x7A, F12 => 0x7B,
+        _ => return None,
+    })
 }
 
 fn main() -> eframe::Result<()> {

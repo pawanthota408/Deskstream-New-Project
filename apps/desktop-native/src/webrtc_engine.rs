@@ -119,6 +119,12 @@ impl NativeWebRtcHandle {
         }
     }
 
+    pub async fn send_json(&self, val: serde_json::Value) {
+        if let Some(dc) = self.chat_dc.lock().await.clone() {
+            let _ = dc.send_text(val.to_string()).await;
+        }
+    }
+
     pub async fn send_input(&self, ev: &RemoteInputEvent) {
         let msg = serde_json::json!({
             "type": "input.event",
@@ -242,6 +248,13 @@ fn wire_chat_dc(
                             let _ = input_c.inject(&ev);
                         }
                     }
+                }
+                Some("file.offer")
+                | Some("file.accept")
+                | Some("file.reject")
+                | Some("file.chunk")
+                | Some("file.done") => {
+                    let _ = chat_tx.send(("__FILE__".to_string(), text.to_string()));
                 }
                 _ => {}
             }
