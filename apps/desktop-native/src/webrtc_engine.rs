@@ -409,7 +409,7 @@ pub async fn start_viewer_session(
                                 out_h as usize,
                                 out_w as usize,
                                 vis_h as usize,
-                                1280,
+                                1920,
                             );
                             let seq = seq_c.fetch_add(1, Ordering::Relaxed);
                             store.store_frame(DecodedRgbaFrame {
@@ -582,7 +582,7 @@ pub async fn start_host_session(
 
     // Start DXGI -> NV12 -> Media Foundation H.264 -> RTP sender
     let fps = 30u32;
-    let bitrate_bps = 2_000_000u32;
+    let bitrate_bps = 6_000_000u32;
     let frame_dur = Duration::from_millis((1000 / fps) as u64);
     let (rtp_tx, mut rtp_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(2);
     let cancel_rtp = Arc::clone(&cancel);
