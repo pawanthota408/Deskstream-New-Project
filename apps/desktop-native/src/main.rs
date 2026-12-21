@@ -902,9 +902,13 @@ impl eframe::App for DeskStreamNativeApp {
                         );
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             ui.label(
-                                RichText::new("Connection quality: Good")
-                                    .size(12.0)
-                                    .color(GREEN_OK),
+                                RichText::new(format!(
+                                    "v{}  |  Signaling: {}",
+                                    env!("CARGO_PKG_VERSION"),
+                                    if self.signal_online { "Online" } else { "Not connected" }
+                                ))
+                                .size(12.0)
+                                .color(if self.signal_online { GREEN_OK } else { ACCENT_RED }),
                             );
                         });
                     });
