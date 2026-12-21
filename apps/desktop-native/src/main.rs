@@ -79,6 +79,7 @@ struct DeskStreamNativeApp {
     frame_store: Arc<LatestFrameStore>,
     last_frame_seq: u64,
     active_session_id: String,
+    is_caller: bool,
     webrtc_handle: Option<Arc<webrtc_engine::NativeWebRtcHandle>>,
     webrtc_init_tx: std::sync::mpsc::Sender<Result<Arc<webrtc_engine::NativeWebRtcHandle>, String>>,
     webrtc_init_rx: std::sync::mpsc::Receiver<Result<Arc<webrtc_engine::NativeWebRtcHandle>, String>>,
@@ -177,6 +178,7 @@ impl Default for DeskStreamNativeApp {
             frame_store: Arc::new(LatestFrameStore::default()),
             last_frame_seq: 0,
             active_session_id: String::new(),
+            is_caller: false,
             webrtc_handle: None,
             webrtc_init_tx,
             webrtc_init_rx,
@@ -433,6 +435,7 @@ impl DeskStreamNativeApp {
                                 true,
                             ));
                         } else {
+                            self.is_caller = true;
                             let _ = self.signal_tx.send(signaling::SignalCmd::RequestSession {
                                 target_id: target.clone(),
                             });
@@ -713,6 +716,7 @@ impl DeskStreamNativeApp {
                     .fill(GREEN_OK)
                     .min_size(Vec2::new(180.0, 40.0));
                     if ui.add(accept).clicked() {
+                        self.is_caller = false;
                         if !self.incoming_session_id.is_empty() {
                             let _ = self.signal_tx.send(signaling::SignalCmd::AcceptSession {
                                 session_id: self.incoming_session_id.clone(),
@@ -767,22 +771,26 @@ impl eframe::App for DeskStreamNativeApp {
                     self.status_text = "Session accepted".to_string();
                     self.active_session_id = session_id.clone();
                     self.screen = ViewScreen::ActiveSession;
-                    self.remote_resolution = "Starting WebRTC viewer...".to_string();
-                    if let Some(old) = self.webrtc_handle.take() {
-                        old.stop();
+                    if self.is_caller {
+                        self.remote_resolution = "Starting WebRTC viewer...".to_string();
+                        if let Some(old) = self.webrtc_handle.take() {
+                            old.stop();
+                        }
+                        let sig_tx = self.signal_tx.clone();
+                        let store = Arc::clone(&self.frame_store);
+                        let chat_tx = self.chat_in_tx.clone();
+                        let init_tx = self.webrtc_init_tx.clone();
+                        self.rt.spawn(async move {
+                            let res = webrtc_engine::start_viewer_session(
+                                session_id, sig_tx, store, chat_tx,
+                            )
+                            .await
+                            .map(Arc::new);
+                            let _ = init_tx.send(res);
+                        });
+                    } else {
+                        self.remote_resolution = "Waiting for viewer offer...".to_string();
                     }
-                    let sig_tx = self.signal_tx.clone();
-                    let store = Arc::clone(&self.frame_store);
-                    let chat_tx = self.chat_in_tx.clone();
-                    let init_tx = self.webrtc_init_tx.clone();
-                    self.rt.spawn(async move {
-                        let res = webrtc_engine::start_viewer_session(
-                            session_id, sig_tx, store, chat_tx,
-                        )
-                        .await
-                        .map(Arc::new);
-                        let _ = init_tx.send(res);
-                    });
                 }
                 signaling::SignalEvent::SessionRejected => {
                     self.connect_msg =

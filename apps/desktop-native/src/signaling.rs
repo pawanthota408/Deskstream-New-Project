@@ -203,21 +203,21 @@ pub fn spawn_signaling_worker(
                                                     }
                                                     SignalCmd::SendOffer { session_id, sdp } => {
                                                         serde_json::json!({
-                                                            "type": "webrtc.offer",
+                                                            "type": "signal.offer",
                                                             "sessionId": session_id,
                                                             "sdp": sdp,
                                                         })
                                                     }
                                                     SignalCmd::SendAnswer { session_id, sdp } => {
                                                         serde_json::json!({
-                                                            "type": "webrtc.answer",
+                                                            "type": "signal.answer",
                                                             "sessionId": session_id,
                                                             "sdp": sdp,
                                                         })
                                                     }
                                                     SignalCmd::SendIce { session_id, candidate } => {
                                                         serde_json::json!({
-                                                            "type": "webrtc.ice",
+                                                            "type": "signal.ice",
                                                             "sessionId": session_id,
                                                             "candidate": candidate,
                                                         })
@@ -277,17 +277,17 @@ pub fn spawn_signaling_worker(
                                                                 Some("session.rejected") => {
                                                                     let _ = ev_tx.send(SignalEvent::SessionRejected);
                                                                 }
-                                                                Some("webrtc.offer") => {
+                                                                Some("signal.offer") => {
                                                                     let sid = v.get("sessionId").or_else(|| v.get("session_id")).and_then(|x| x.as_str()).unwrap_or("").to_string();
                                                                     let sdp = v.get("sdp").and_then(|x| x.as_str()).unwrap_or("").to_string();
                                                                     let _ = ev_tx.send(SignalEvent::WebRtcOffer { session_id: sid, sdp });
                                                                 }
-                                                                Some("webrtc.answer") => {
+                                                                Some("signal.answer") => {
                                                                     let sid = v.get("sessionId").or_else(|| v.get("session_id")).and_then(|x| x.as_str()).unwrap_or("").to_string();
                                                                     let sdp = v.get("sdp").and_then(|x| x.as_str()).unwrap_or("").to_string();
                                                                     let _ = ev_tx.send(SignalEvent::WebRtcAnswer { session_id: sid, sdp });
                                                                 }
-                                                                Some("webrtc.ice") => {
+                                                                Some("signal.ice") => {
                                                                     let sid = v.get("sessionId").or_else(|| v.get("session_id")).and_then(|x| x.as_str()).unwrap_or("").to_string();
                                                                     let cand = v.get("candidate").cloned().unwrap_or(serde_json::Value::Null);
                                                                     let _ = ev_tx.send(SignalEvent::WebRtcIce { session_id: sid, candidate: cand });
