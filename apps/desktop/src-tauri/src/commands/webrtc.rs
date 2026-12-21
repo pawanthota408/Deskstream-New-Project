@@ -114,18 +114,25 @@ pub fn attach_file_dc_handler(dc: Arc<RTCDataChannel>, app: tauri::AppHandle) {
                         )
                         .is_ok()
                     {
-                        let _ = app_c.emit(
-                            "file-offer",
-                            serde_json::json!({
-                                "id": transfer_id,
-                                "name": file_name,
-                                "size": total_bytes,
-                                "sha256": sha256_hex,
-                            }),
-                        );
-                        if let Some(info) = features.file_transfer.get(&transfer_id) {
-                            let _ = app_c.emit("file-transfer-updated", info);
-                        }
+                        let info_opt = features.file_transfer.get(&transfer_id);
+                        let app_em = app_c.clone();
+                        let tid_em = transfer_id.clone();
+                        let name_em = file_name.clone();
+                        let sha_em = sha256_hex.clone();
+                        tokio::spawn(async move {
+                            let _ = app_em.emit(
+                                "file-offer",
+                                serde_json::json!({
+                                    "id": tid_em,
+                                    "name": name_em,
+                                    "size": total_bytes,
+                                    "sha256": sha_em,
+                                }),
+                            );
+                            if let Some(info) = info_opt {
+                                let _ = app_em.emit("file-transfer-updated", info);
+                            }
+                        });
                     }
                 }
                 FileWirePacket::Accept { transfer_id } => {
@@ -145,7 +152,10 @@ pub fn attach_file_dc_handler(dc: Arc<RTCDataChannel>, app: tauri::AppHandle) {
                         TransferStatus::Transferring,
                     );
                     if let Some(info) = features.file_transfer.get(&transfer_id) {
-                        let _ = app_c.emit("file-transfer-updated", info);
+                        let app_em = app_c.clone();
+                        tokio::spawn(async move {
+                            let _ = app_em.emit("file-transfer-updated", info);
+                        });
                     }
                     let app_tx = app_c.clone();
                     let dc_tx = Arc::clone(&dc_send);
@@ -239,13 +249,19 @@ pub fn attach_file_dc_handler(dc: Arc<RTCDataChannel>, app: tauri::AppHandle) {
                         .file_transfer
                         .set_status(&transfer_id, TransferStatus::Rejected, None);
                     if let Some(info) = features.file_transfer.get(&transfer_id) {
-                        let _ = app_c.emit("file-transfer-updated", info);
+                        let app_em = app_c.clone();
+                        tokio::spawn(async move {
+                            let _ = app_em.emit("file-transfer-updated", info);
+                        });
                     }
                 }
                 FileWirePacket::Cancel { transfer_id } => {
                     features.file_transfer.cancel_transfer(&transfer_id);
                     if let Some(info) = features.file_transfer.get(&transfer_id) {
-                        let _ = app_c.emit("file-transfer-updated", info);
+                        let app_em = app_c.clone();
+                        tokio::spawn(async move {
+                            let _ = app_em.emit("file-transfer-updated", info);
+                        });
                     }
                 }
                 FileWirePacket::Chunk {
@@ -286,7 +302,10 @@ pub fn attach_file_dc_handler(dc: Arc<RTCDataChannel>, app: tauri::AppHandle) {
                         let _ = dc_send.send(&bytes.into()).await;
                     }
                     if let Some(info) = features.file_transfer.get(&transfer_id) {
-                        let _ = app_c.emit("file-transfer-updated", info);
+                        let app_em = app_c.clone();
+                        tokio::spawn(async move {
+                            let _ = app_em.emit("file-transfer-updated", info);
+                        });
                     }
                 }
                 FileWirePacket::Ack {
@@ -303,7 +322,10 @@ pub fn attach_file_dc_handler(dc: Arc<RTCDataChannel>, app: tauri::AppHandle) {
                         );
                     }
                     if let Some(info) = features.file_transfer.get(&transfer_id) {
-                        let _ = app_c.emit("file-transfer-updated", info);
+                        let app_em = app_c.clone();
+                        tokio::spawn(async move {
+                            let _ = app_em.emit("file-transfer-updated", info);
+                        });
                     }
                 }
             }
