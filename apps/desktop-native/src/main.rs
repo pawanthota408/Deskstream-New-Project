@@ -89,7 +89,22 @@ fn load_local_identity() -> (String, String) {
         }
     }
     let host = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "DeskStream-PC".to_string());
-    ("Not registered".to_string(), host)
+    // Generate and persist a 9-digit Device ID if none exists yet.
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(123_456_789);
+    let pid = std::process::id() as u64;
+    let num = ((nanos ^ (pid << 16)) % 900_000_000) + 100_000_000;
+    let id = format!("{num:09}");
+    let _ = std::fs::create_dir_all(base.join("Deskstream"));
+    let json = serde_json::json!({
+        "device_id": id,
+        "device_name": host,
+    });
+    let _ = std::fs::write(&path, json.to_string());
+    let fmt = format!("{} {} {}", &id[0..3], &id[3..6], &id[6..9]);
+    (fmt, host)
 }
 
 impl Default for DeskStreamNativeApp {
