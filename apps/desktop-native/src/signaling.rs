@@ -47,6 +47,7 @@ pub enum SignalEvent {
         session_id: String,
     },
     SessionRejected,
+    ServerError(String),
     WebRtcOffer {
         session_id: String,
         sdp: String,
@@ -171,7 +172,7 @@ pub fn spawn_signaling_worker(
                                                         }
                                                         Some("error") => {
                                                             let msg = v.get("message").or_else(|| v.get("code")).and_then(|x| x.as_str()).unwrap_or("Signaling error").to_string();
-                                                            let _ = ev_tx.send(SignalEvent::Status(SignalStatus::Offline(msg)));
+                                                            let _ = ev_tx.send(SignalEvent::ServerError(msg));
                                                         }
                                                         Some("session.incoming") => {
                                                             let sid = v.get("sessionId").or_else(|| v.get("session_id")).and_then(|x| x.as_str()).unwrap_or("").to_string();

@@ -656,6 +656,9 @@ impl eframe::App for DeskStreamNativeApp {
                 signaling::SignalEvent::SessionRejected => {
                     self.status_text = "Connection request rejected".to_string();
                 }
+                signaling::SignalEvent::ServerError(msg) => {
+                    self.status_text = msg;
+                }
                 signaling::SignalEvent::WebRtcOffer { .. }
                 | signaling::SignalEvent::WebRtcAnswer { .. }
                 | signaling::SignalEvent::WebRtcIce { .. } => {}
