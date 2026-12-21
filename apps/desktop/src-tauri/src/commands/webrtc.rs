@@ -667,7 +667,11 @@ pub async fn start_webrtc_session_cmd(
                                         crate::webrtc::datachannel::DeliveryStatus::Delivered,
                                     );
                                 }
-                                let _ = app_c.emit("chat-ack", val);
+                                let app_ack = app_c.clone();
+                                let val_ack = val.clone();
+                                tokio::spawn(async move {
+                                    let _ = app_ack.emit("chat-ack", val_ack);
+                                });
                             } else if val.get("type").and_then(|v| v.as_str())
                                 == Some("reverse.request")
                             {
@@ -968,7 +972,11 @@ pub async fn start_webrtc_session_cmd(
                                                     crate::webrtc::datachannel::DeliveryStatus::Delivered,
                                                 );
                                             }
-                                            let _ = app_e.emit("chat-ack", val);
+                                            let app_ack = app_e.clone();
+                                            let val_ack = val.clone();
+                                            tokio::spawn(async move {
+                                                let _ = app_ack.emit("chat-ack", val_ack);
+                                            });
                                         } else if val.get("type").and_then(|v| v.as_str())
                                             == Some("quality.ack")
                                         {
