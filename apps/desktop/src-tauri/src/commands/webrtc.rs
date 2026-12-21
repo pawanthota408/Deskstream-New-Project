@@ -568,94 +568,93 @@ pub async fn start_webrtc_session_cmd(
                                     }
                                 }
                             } else if val.get("type").and_then(|v| v.as_str()) == Some("chat.msg") {
-                                use tauri::{Emitter, Manager};
-                                crate::core::diag_log::log_diag(
-                                    "",
-                                    "host",
-                                    "chat",
-                                    "chat_receive_raw",
-                                    &format!(
-                                        "id={}",
-                                        val.get("id").and_then(|v| v.as_str()).unwrap_or("")
-                                    ),
-                                );
-                                if let (Some(mid), Some(text)) = (
-                                    val.get("id").and_then(|v| v.as_str()),
-                                    val.get("text").and_then(|v| v.as_str()),
-                                ) {
-                                    let sender = val
-                                        .get("sender")
-                                        .or_else(|| val.get("sender_id"))
-                                        .and_then(|v| v.as_str())
-                                        .unwrap_or("Remote")
-                                        .to_string();
-                                    let features =
-                                        app_c.state::<crate::commands::features::FeatureState>();
-                                    let ts = std::time::SystemTime::now()
-                                        .duration_since(std::time::UNIX_EPOCH)
-                                        .map(|d| d.as_millis() as u64)
-                                        .unwrap_or(0);
-                                    features.chat.record_incoming(
-                                        mid.to_string(),
-                                        sender.clone(),
-                                        text.to_string(),
-                                        ts,
-                                    );
+                                let app_chat = app_c.clone();
+                                let val_chat = val.clone();
+                                tokio::spawn(async move {
+                                    use tauri::{Emitter, Manager};
                                     crate::core::diag_log::log_diag(
                                         "",
                                         "host",
                                         "chat",
-                                        "chat_store_inserted",
+                                        "chat_receive_raw",
                                         &format!(
-                                            "id={} sender={} count={}",
-                                            mid,
-                                            sender,
-                                            features.chat.list().len()
+                                            "id={}",
+                                            val_chat.get("id").and_then(|v| v.as_str()).unwrap_or("")
                                         ),
                                     );
-                                    let ack = serde_json::json!({
-                                        "type": "chat.ack",
-                                        "id": mid,
-                                    })
-                                    .to_string();
-                                    if let Ok(dc_guard) =
-                                        app_c.state::<ActiveMediaState>().chat_dc.try_lock()
-                                    {
-                                        if let Some(dc) = dc_guard.as_ref() {
-                                            let dc_ack = Arc::clone(dc);
+                                    if let (Some(mid), Some(text)) = (
+                                        val_chat.get("id").and_then(|v| v.as_str()),
+                                        val_chat.get("text").and_then(|v| v.as_str()),
+                                    ) {
+                                        let sender = val_chat
+                                            .get("sender")
+                                            .or_else(|| val_chat.get("sender_id"))
+                                            .and_then(|v| v.as_str())
+                                            .unwrap_or("Remote")
+                                            .to_string();
+                                        let features =
+                                            app_chat.state::<crate::commands::features::FeatureState>();
+                                        let ts = std::time::SystemTime::now()
+                                            .duration_since(std::time::UNIX_EPOCH)
+                                            .map(|d| d.as_millis() as u64)
+                                            .unwrap_or(0);
+                                        features.chat.record_incoming(
+                                            mid.to_string(),
+                                            sender.clone(),
+                                            text.to_string(),
+                                            ts,
+                                        );
+                                        crate::core::diag_log::log_diag(
+                                            "",
+                                            "host",
+                                            "chat",
+                                            "chat_store_inserted",
+                                            &format!(
+                                                "id={} sender={} count={}",
+                                                mid,
+                                                sender,
+                                                features.chat.list().len()
+                                            ),
+                                        );
+                                        let ack = serde_json::json!({
+                                            "type": "chat.ack",
+                                            "id": mid,
+                                        })
+                                        .to_string();
+                                        let dc_opt = app_chat
+                                            .state::<ActiveMediaState>()
+                                            .chat_dc
+                                            .lock()
+                                            .await
+                                            .clone();
+                                        if let Some(dc_ack) = dc_opt {
                                             let mid_log = mid.to_string();
-                                            tokio::spawn(async move {
-                                                crate::core::diag_log::log_diag(
+                                            crate::core::diag_log::log_diag(
+                                                "",
+                                                "host",
+                                                "chat_dc",
+                                                "chat_ack_send_begin",
+                                                &format!("id={mid_log}"),
+                                            );
+                                            match dc_ack.send_text(ack).await {
+                                                Ok(_) => crate::core::diag_log::log_diag(
                                                     "",
                                                     "host",
                                                     "chat_dc",
-                                                    "chat_ack_send_begin",
+                                                    "chat_ack_send_complete",
                                                     &format!("id={mid_log}"),
-                                                );
-                                                match dc_ack.send_text(ack).await {
-                                                    Ok(_) => crate::core::diag_log::log_diag(
-                                                        "",
-                                                        "host",
-                                                        "chat_dc",
-                                                        "chat_ack_send_complete",
-                                                        &format!("id={mid_log}"),
-                                                    ),
-                                                    Err(e) => crate::core::diag_log::log_diag(
-                                                        "",
-                                                        "host",
-                                                        "chat_dc",
-                                                        "chat_ack_send_failed",
-                                                        &format!("id={mid_log} err={e}"),
-                                                    ),
-                                                }
-                                            });
+                                                ),
+                                                Err(e) => crate::core::diag_log::log_diag(
+                                                    "",
+                                                    "host",
+                                                    "chat_dc",
+                                                    "chat_ack_send_failed",
+                                                    &format!("id={mid_log} err={e}"),
+                                                ),
+                                            }
                                         }
                                     }
-                                }
-                                let app_emit = app_c.clone();
-                                let val_emit = val.clone();
-                                tokio::spawn(async move {
-                                    let _ = app_emit.emit("chat-message", val_emit);
+                                    let _ = app_chat.emit("chat-message", val_chat);
                                 });
                             } else if val.get("type").and_then(|v| v.as_str()) == Some("chat.ack") {
                                 use tauri::{Emitter, Manager};
