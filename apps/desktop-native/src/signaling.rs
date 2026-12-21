@@ -71,6 +71,10 @@ pub enum SignalEvent {
         session_id: String,
     },
     SessionRejected,
+    /// Peer ended the session or dropped off the server.
+    SessionEnded {
+        reason: String,
+    },
     ServerError {
         code: String,
         message: String,
@@ -100,6 +104,7 @@ pub enum SignalEvent {
 pub enum SignalCmd {
     RequestSession { target_id: String },
     LookupPresence { target_id: String },
+    EndSession { session_id: String },
     AcceptSession { session_id: String },
     RejectSession { session_id: String },
     SendOffer { session_id: String, sdp: String },
@@ -189,6 +194,12 @@ pub fn spawn_signaling_worker(
                                                             "targetId": target_id,
                                                         })
                                                     }
+                                                    SignalCmd::EndSession { session_id } => {
+                                                        serde_json::json!({
+                                                            "type": "session.end",
+                                                            "sessionId": session_id,
+                                                        })
+                                                    }
                                                     SignalCmd::AcceptSession { session_id } => {
                                                         serde_json::json!({
                                                             "type": "session.accept",
@@ -273,6 +284,10 @@ pub fn spawn_signaling_worker(
                                                                 Some("session.accepted") => {
                                                                     let sid = v.get("sessionId").or_else(|| v.get("session_id")).and_then(|x| x.as_str()).unwrap_or("").to_string();
                                                                     let _ = ev_tx.send(SignalEvent::SessionAccepted { session_id: sid });
+                                                                }
+                                                                Some("session.ended") => {
+                                                                    let reason = v.get("reason").and_then(|x| x.as_str()).unwrap_or("The remote device ended the session.").to_string();
+                                                                    let _ = ev_tx.send(SignalEvent::SessionEnded { reason });
                                                                 }
                                                                 Some("session.rejected") => {
                                                                     let _ = ev_tx.send(SignalEvent::SessionRejected);

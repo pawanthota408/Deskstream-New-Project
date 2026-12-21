@@ -19,7 +19,10 @@ use webrtc::ice_transport::ice_candidate::RTCIceCandidateInit;
 use webrtc::interceptor::registry::Registry;
 use webrtc::media::Sample;
 use webrtc::peer_connection::configuration::RTCConfiguration;
+use webrtc::peer_connection::peer_connection_state::RTCPeerConnectionState;
 use webrtc::peer_connection::sdp::session_description::RTCSessionDescription;
+use webrtc::rtcp::payload_feedbacks::full_intra_request::FullIntraRequest;
+use webrtc::rtcp::payload_feedbacks::picture_loss_indication::PictureLossIndication;
 use webrtc::peer_connection::RTCPeerConnection;
 use webrtc::rtp_transceiver::rtp_codec::{RTCRtpCodecCapability, RTCRtpCodecParameters, RTPCodecType};
 use webrtc::rtp_transceiver::rtp_transceiver_direction::RTCRtpTransceiverDirection;
@@ -31,6 +34,36 @@ pub struct NativeWebRtcHandle {
     pub peer: Arc<RTCPeerConnection>,
     pub chat_dc: Arc<Mutex<Option<Arc<RTCDataChannel>>>>,
     pub cancel: Arc<AtomicBool>,
+    rt: tokio::runtime::Handle,
+    /// (remote description applied?, ICE candidates that arrived before it was)
+    ice_gate: Arc<Mutex<(bool, Vec<RTCIceCandidateInit>)>>,
+}
+
+/// True when the Annex-B access unit contains an IDR slice (NAL type 5).
+fn is_idr_access_unit(au: &[u8]) -> bool {
+    let mut i = 0;
+    while i + 3 < au.len() {
+        if au[i] == 0 && au[i + 1] == 0 {
+            if au[i + 2] == 1 && (au[i + 3] & 0x1f) == 5 {
+                return true;
+            }
+            if i + 4 < au.len() && au[i + 2] == 0 && au[i + 3] == 1 && (au[i + 4] & 0x1f) == 5 {
+                return true;
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
+async fn send_pli(peer: &std::sync::Weak<RTCPeerConnection>, media_ssrc: u32) {
+    if let Some(p) = peer.upgrade() {
+        let pli = PictureLossIndication {
+            sender_ssrc: 0,
+            media_ssrc,
+        };
+        let _ = p.write_rtcp(&[Box::new(pli)]).await;
+    }
 }
 
 impl NativeWebRtcHandle {
@@ -39,12 +72,29 @@ impl NativeWebRtcHandle {
         self.peer
             .set_remote_description(desc)
             .await
-            .map_err(|e| format!("set_remote_description failed: {e}"))
+            .map_err(|e| format!("set_remote_description failed: {e}"))?;
+        // Open the gate and apply candidates that arrived before the answer.
+        let queued = {
+            let mut g = self.ice_gate.lock().await;
+            g.0 = true;
+            std::mem::take(&mut g.1)
+        };
+        for c in queued {
+            let _ = self.peer.add_ice_candidate(c).await;
+        }
+        Ok(())
     }
 
     pub async fn add_ice_candidate(&self, cand: serde_json::Value) -> Result<(), String> {
         let init: RTCIceCandidateInit =
             serde_json::from_value(cand).map_err(|e| format!("bad ice json: {e}"))?;
+        {
+            let mut g = self.ice_gate.lock().await;
+            if !g.0 {
+                g.1.push(init);
+                return Ok(());
+            }
+        }
         self.peer
             .add_ice_candidate(init)
             .await
@@ -75,8 +125,14 @@ impl NativeWebRtcHandle {
         }
     }
 
+    /// Stops capture/decode threads and closes the peer connection (so the remote side
+    /// sees the session end instead of a frozen picture).
     pub fn stop(&self) {
         self.cancel.store(true, Ordering::Relaxed);
+        let peer = Arc::clone(&self.peer);
+        self.rt.spawn(async move {
+            let _ = peer.close().await;
+        });
     }
 }
 
@@ -206,15 +262,23 @@ pub async fn start_viewer_session(
     let cancel_t = Arc::clone(&cancel);
     let store_t = Arc::clone(&frame_store);
     let seq_counter = Arc::new(AtomicU64::new(1));
+    let peer_weak = Arc::downgrade(&peer);
     peer.on_track(Box::new(move |track, _, _| {
         let cancel_trk = Arc::clone(&cancel_t);
         let store = Arc::clone(&store_t);
         let seq_c = Arc::clone(&seq_counter);
+        let peer_w = peer_weak.clone();
         Box::pin(async move {
             let (au_tx, mut au_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(8);
             let cancel_rtp = Arc::clone(&cancel_trk);
             tokio::spawn(async move {
                 let mut assembler = H264AccessUnitAssembler::default();
+                let ssrc = track.ssrc();
+                // Start by waiting for a keyframe: the first IDR may have been sent before
+                // the connection was up. Ask for a fresh one right away.
+                let mut wait_for_idr = true;
+                send_pli(&peer_w, ssrc).await;
+                let mut last_pli = std::time::Instant::now();
                 while !cancel_rtp.load(Ordering::Relaxed) {
                     match track.read_rtp().await {
                         Ok((pkt, _)) => {
@@ -223,7 +287,26 @@ pub async fn start_viewer_session(
                                 pkt.header.timestamp,
                                 pkt.header.marker,
                             ) {
-                                let _ = au_tx.try_send(au);
+                                if wait_for_idr && !is_idr_access_unit(&au) {
+                                    if last_pli.elapsed() >= Duration::from_millis(300) {
+                                        send_pli(&peer_w, ssrc).await;
+                                        last_pli = std::time::Instant::now();
+                                    }
+                                    continue;
+                                }
+                                match au_tx.try_send(au) {
+                                    Ok(()) => wait_for_idr = false,
+                                    Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {
+                                        // A dropped access unit breaks the P-frame chain:
+                                        // discard until the next keyframe and request one.
+                                        wait_for_idr = true;
+                                        if last_pli.elapsed() >= Duration::from_millis(150) {
+                                            send_pli(&peer_w, ssrc).await;
+                                            last_pli = std::time::Instant::now();
+                                        }
+                                    }
+                                    Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => break,
+                                }
                             }
                         }
                         Err(_) => break,
@@ -280,6 +363,8 @@ pub async fn start_viewer_session(
         peer,
         chat_dc: chat_dc_slot,
         cancel,
+        rt: tokio::runtime::Handle::current(),
+        ice_gate: Arc::new(Mutex::new((false, Vec::new()))),
     })
 }
 
@@ -314,10 +399,43 @@ pub async fn start_host_session(
         "video".to_owned(),
         "deskstream-native".to_owned(),
     ));
-    let _ = peer
+    let sender = peer
         .add_track(Arc::clone(&track) as Arc<dyn TrackLocal + Send + Sync>)
         .await
         .map_err(|e| format!("add_track failed: {e}"))?;
+
+    // Keyframe requests: PLI/FIR from the viewer, plus one as soon as the connection is up
+    // (frames encoded before DTLS/ICE completes are lost, and a static screen produces no
+    // new frames to carry a later keyframe).
+    let force_idr = Arc::new(AtomicBool::new(true));
+    {
+        let fi = Arc::clone(&force_idr);
+        let cancel_r = Arc::clone(&cancel);
+        tokio::spawn(async move {
+            while !cancel_r.load(Ordering::Relaxed) {
+                match sender.read_rtcp().await {
+                    Ok((pkts, _)) => {
+                        for p in pkts {
+                            let any = p.as_any();
+                            if any.downcast_ref::<PictureLossIndication>().is_some()
+                                || any.downcast_ref::<FullIntraRequest>().is_some()
+                            {
+                                fi.store(true, Ordering::Relaxed);
+                            }
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+        let fi2 = Arc::clone(&force_idr);
+        peer.on_peer_connection_state_change(Box::new(move |s| {
+            if s == RTCPeerConnectionState::Connected {
+                fi2.store(true, Ordering::Relaxed);
+            }
+            Box::pin(async {})
+        }));
+    }
 
     let offer = RTCSessionDescription::offer(offer_sdp).map_err(|e| format!("bad offer sdp: {e}"))?;
     peer.set_remote_description(offer)
@@ -358,31 +476,44 @@ pub async fn start_host_session(
     });
 
     let cancel_cap = Arc::clone(&cancel);
+    let force_idr_cap = Arc::clone(&force_idr);
     std::thread::spawn(move || {
         let mut worker = ContinuousCaptureWorker::start(fps);
         let mut encoder: Option<MfH264Encoder> = None;
         let mut nv12_buf: Vec<u8> = Vec::new();
+        let mut have_nv12 = false;
         let mut frame_idx: u64 = 0;
         while !cancel_cap.load(Ordering::Relaxed) {
-            if let Some(frame) = worker.pop_frame() {
+            let popped = worker.pop_frame();
+            // On a static screen DXGI delivers no frames; if a keyframe was requested,
+            // re-encode the last frame as an IDR instead of waiting for the screen to change.
+            if popped.is_none() && !(force_idr_cap.load(Ordering::Relaxed) && have_nv12) {
+                std::thread::sleep(Duration::from_millis(4));
+                continue;
+            }
+            if let Some(frame) = popped {
                 let w = frame.width as u32;
                 let h = frame.height as u32;
                 if encoder.is_none() {
                     encoder = MfH264Encoder::new(w, h, fps, bitrate_bps).ok();
                 }
-                if let Some(enc) = encoder.as_ref() {
-                    bgra_to_nv12_into(&frame.bgra, w as usize, h as usize, &mut nv12_buf);
-                    if let Ok(aus) = enc.encode_nv12(&nv12_buf, frame_idx) {
-                        frame_idx += 1;
-                        for au in aus {
-                            if rtp_tx.blocking_send(au).is_err() {
-                                break;
-                            }
-                        }
+                bgra_to_nv12_into(&frame.bgra, w as usize, h as usize, &mut nv12_buf);
+                have_nv12 = true;
+            }
+            let Some(enc) = encoder.as_ref() else {
+                std::thread::sleep(Duration::from_millis(50));
+                continue;
+            };
+            if force_idr_cap.swap(false, Ordering::Relaxed) {
+                let _ = enc.force_keyframe();
+            }
+            if let Ok(aus) = enc.encode_nv12(&nv12_buf, frame_idx) {
+                frame_idx += 1;
+                for au in aus {
+                    if rtp_tx.blocking_send(au).is_err() {
+                        break;
                     }
                 }
-            } else {
-                std::thread::sleep(Duration::from_millis(4));
             }
         }
         worker.stop();
@@ -392,5 +523,8 @@ pub async fn start_host_session(
         peer,
         chat_dc: chat_dc_slot,
         cancel,
+        rt: tokio::runtime::Handle::current(),
+        // The remote offer is already applied, so candidates can be added immediately.
+        ice_gate: Arc::new(Mutex::new((true, Vec::new()))),
     })
 }

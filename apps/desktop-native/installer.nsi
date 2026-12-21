@@ -1,7 +1,7 @@
 !include "MUI2.nsh"
 
 Name "DeskStream Native"
-OutFile "DeskStream-Native-0.8.2-Setup.exe"
+OutFile "DeskStream-Native-0.8.3-Setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\DeskStream Native"
 RequestExecutionLevel user
 

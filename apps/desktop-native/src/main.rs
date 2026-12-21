@@ -81,6 +81,10 @@ struct DeskStreamNativeApp {
     active_session_id: String,
     is_caller: bool,
     webrtc_handle: Option<Arc<webrtc_engine::NativeWebRtcHandle>>,
+    /// Signals that arrive while the peer connection is still being built (the handle is only
+    /// published on the next UI tick). Replayed in order once it exists.
+    pending_answer: Option<String>,
+    pending_ice: Vec<serde_json::Value>,
     webrtc_init_tx: std::sync::mpsc::Sender<Result<Arc<webrtc_engine::NativeWebRtcHandle>, String>>,
     webrtc_init_rx: std::sync::mpsc::Receiver<Result<Arc<webrtc_engine::NativeWebRtcHandle>, String>>,
     chat_in_tx: std::sync::mpsc::Sender<(String, String)>,
@@ -180,6 +184,8 @@ impl Default for DeskStreamNativeApp {
             active_session_id: String::new(),
             is_caller: false,
             webrtc_handle: None,
+            pending_answer: None,
+            pending_ice: Vec::new(),
             webrtc_init_tx,
             webrtc_init_rx,
             chat_in_tx,
@@ -770,6 +776,8 @@ impl eframe::App for DeskStreamNativeApp {
                     self.connect_msg = None;
                     self.status_text = "Session accepted".to_string();
                     self.active_session_id = session_id.clone();
+                    self.pending_answer = None;
+                    self.pending_ice.clear();
                     self.screen = ViewScreen::ActiveSession;
                     if self.is_caller {
                         self.remote_resolution = "Starting WebRTC viewer...".to_string();
@@ -821,6 +829,8 @@ impl eframe::App for DeskStreamNativeApp {
                 }
                 signaling::SignalEvent::WebRtcOffer { session_id, sdp } => {
                     self.active_session_id = session_id.clone();
+                    self.pending_answer = None;
+                    self.pending_ice.clear();
                     self.screen = ViewScreen::ActiveSession;
                     self.remote_resolution = "Sharing this screen...".to_string();
                     if let Some(old) = self.webrtc_handle.take() {
@@ -843,25 +853,70 @@ impl eframe::App for DeskStreamNativeApp {
                         let _ = init_tx.send(res);
                     });
                 }
-                signaling::SignalEvent::WebRtcAnswer { sdp, .. } => {
+                signaling::SignalEvent::WebRtcAnswer { session_id, sdp } => {
+                    if session_id != self.active_session_id {
+                        continue;
+                    }
                     if let Some(handle) = self.webrtc_handle.clone() {
+                        let init_tx = self.webrtc_init_tx.clone();
                         self.rt.spawn(async move {
-                            let _ = handle.set_remote_answer(sdp).await;
+                            if let Err(e) = handle.set_remote_answer(sdp).await {
+                                let _ = init_tx.send(Err(e));
+                            }
                         });
+                    } else {
+                        self.pending_answer = Some(sdp);
                     }
                 }
-                signaling::SignalEvent::WebRtcIce { candidate, .. } => {
+                signaling::SignalEvent::WebRtcIce { session_id, candidate } => {
+                    if session_id != self.active_session_id {
+                        continue;
+                    }
                     if let Some(handle) = self.webrtc_handle.clone() {
+                        // The engine queues candidates until the remote description is set.
                         self.rt.spawn(async move {
                             let _ = handle.add_ice_candidate(candidate).await;
                         });
+                    } else {
+                        self.pending_ice.push(candidate);
                     }
+                }
+                signaling::SignalEvent::SessionEnded { reason } => {
+                    if let Some(h) = self.webrtc_handle.take() {
+                        h.stop();
+                    }
+                    self.pending_answer = None;
+                    self.pending_ice.clear();
+                    self.remote_texture = None;
+                    self.active_session_id.clear();
+                    self.last_frame_seq = 0;
+                    self.rendered_frames = 0;
+                    self.remote_resolution = "Waiting for remote frame...".to_string();
+                    self.screen = ViewScreen::Dashboard;
+                    self.connect_msg = Some((format!("Session ended: {reason}"), true));
                 }
             }
         }
         while let Ok(res) = self.webrtc_init_rx.try_recv() {
             match res {
                 Ok(handle) => {
+                    // Replay anything that arrived while the connection was being built.
+                    let answer = self.pending_answer.take();
+                    let ices = std::mem::take(&mut self.pending_ice);
+                    if answer.is_some() || !ices.is_empty() {
+                        let h = Arc::clone(&handle);
+                        let init_tx = self.webrtc_init_tx.clone();
+                        self.rt.spawn(async move {
+                            if let Some(sdp) = answer {
+                                if let Err(e) = h.set_remote_answer(sdp).await {
+                                    let _ = init_tx.send(Err(e));
+                                }
+                            }
+                            for c in ices {
+                                let _ = h.add_ice_candidate(c).await;
+                            }
+                        });
+                    }
                     self.webrtc_handle = Some(handle);
                 }
                 Err(e) => {
@@ -975,9 +1030,16 @@ impl eframe::App for DeskStreamNativeApp {
                             .stroke(Stroke::new(1.0, Color32::from_rgb(252, 165, 165)))
                             .min_size(Vec2::new(100.0, 30.0));
                             if ui.add(end_btn).clicked() {
+                                if !self.active_session_id.is_empty() {
+                                    let _ = self.signal_tx.send(signaling::SignalCmd::EndSession {
+                                        session_id: self.active_session_id.clone(),
+                                    });
+                                }
                                 if let Some(h) = self.webrtc_handle.take() {
                                     h.stop();
                                 }
+                                self.pending_answer = None;
+                                self.pending_ice.clear();
                                 self.remote_texture = None;
                                 self.active_session_id.clear();
                                 self.last_frame_seq = 0;
