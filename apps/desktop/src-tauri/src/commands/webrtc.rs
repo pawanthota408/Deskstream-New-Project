@@ -586,6 +586,7 @@ pub async fn start_webrtc_session_cmd(
                                         use tauri::Manager;
                                         let features = app_c
                                             .state::<crate::commands::features::FeatureState>();
+                                        features.remote_input.set_enabled(true);
                                         let _ = features.remote_input.inject(&ev);
                                     }
                                 }
