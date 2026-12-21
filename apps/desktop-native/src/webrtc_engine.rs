@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{mpsc as tokio_mpsc, Mutex};
 use webrtc::api::interceptor_registry::register_default_interceptors;
-use webrtc::api::media_engine::{MediaEngine, MIME_TYPE_H264};
+use webrtc::api::media_engine::{MediaEngine, MIME_TYPE_H264, MIME_TYPE_OPUS};
 use webrtc::api::APIBuilder;
 use webrtc::data_channel::RTCDataChannel;
 use webrtc::ice_transport::ice_candidate::RTCIceCandidateInit;
@@ -29,11 +29,16 @@ use webrtc::rtp_transceiver::rtp_transceiver_direction::RTCRtpTransceiverDirecti
 use webrtc::rtp_transceiver::RTCRtpTransceiverInit;
 use webrtc::track::track_local::track_local_static_sample::TrackLocalStaticSample;
 use webrtc::track::track_local::TrackLocal;
+use crate::webrtc::audio::{
+    start_audio_capture_loop, start_audio_playback_loop_with_mute, OpusCodecEngine,
+};
 
 pub struct NativeWebRtcHandle {
     pub peer: Arc<RTCPeerConnection>,
     pub chat_dc: Arc<Mutex<Option<Arc<RTCDataChannel>>>>,
     pub cancel: Arc<AtomicBool>,
+    pub mic_enabled: Arc<AtomicBool>,
+    pub speaker_muted: Arc<AtomicBool>,
     rt: tokio::runtime::Handle,
     /// (remote description applied?, ICE candidates that arrived before it was)
     ice_gate: Arc<Mutex<(bool, Vec<RTCIceCandidateInit>)>>,
@@ -152,6 +157,20 @@ async fn build_peer_connection() -> Result<Arc<RTCPeerConnection>, String> {
         },
         RTPCodecType::Video,
     );
+    let _ = m.register_codec(
+        RTCRtpCodecParameters {
+            capability: RTCRtpCodecCapability {
+                mime_type: MIME_TYPE_OPUS.to_owned(),
+                clock_rate: 48000,
+                channels: 2,
+                sdp_fmtp_line: "minptime=10;useinbandfec=1".to_owned(),
+                rtcp_feedback: vec![],
+            },
+            payload_type: 111,
+            ..Default::default()
+        },
+        RTPCodecType::Audio,
+    );
     let mut registry = Registry::new();
     registry = register_default_interceptors(registry, &mut m)
         .map_err(|e| format!("interceptors failed: {e}"))?;
@@ -238,6 +257,8 @@ pub async fn start_viewer_session(
 ) -> Result<NativeWebRtcHandle, String> {
     let peer = build_peer_connection().await?;
     let cancel = Arc::new(AtomicBool::new(false));
+    let mic_enabled = Arc::new(AtomicBool::new(true));
+    let speaker_muted = Arc::new(AtomicBool::new(false));
     let chat_dc_slot = Arc::new(Mutex::new(None));
 
     wire_ice(&peer, session_id.clone(), signal_tx.clone());
@@ -259,16 +280,58 @@ pub async fn start_viewer_session(
         )
         .await;
 
+    // Outgoing viewer microphone (Opus)
+    let viewer_audio_track = Arc::new(TrackLocalStaticSample::new(
+        RTCRtpCodecCapability {
+            mime_type: MIME_TYPE_OPUS.to_owned(),
+            clock_rate: 48000,
+            channels: 2,
+            ..Default::default()
+        },
+        "audio".to_owned(),
+        "deskstream-native-audio".to_owned(),
+    ));
+    let _ = peer
+        .add_track(Arc::clone(&viewer_audio_track) as Arc<dyn TrackLocal + Send + Sync>)
+        .await;
+    start_audio_capture_loop(
+        viewer_audio_track,
+        Arc::clone(&cancel),
+        Arc::clone(&mic_enabled),
+    );
+
     let cancel_t = Arc::clone(&cancel);
+    let spk_t = Arc::clone(&speaker_muted);
     let store_t = Arc::clone(&frame_store);
     let seq_counter = Arc::new(AtomicU64::new(1));
     let peer_weak = Arc::downgrade(&peer);
     peer.on_track(Box::new(move |track, _, _| {
         let cancel_trk = Arc::clone(&cancel_t);
+        let spk_trk = Arc::clone(&spk_t);
         let store = Arc::clone(&store_t);
         let seq_c = Arc::clone(&seq_counter);
         let peer_w = peer_weak.clone();
         Box::pin(async move {
+            if track.kind() == RTPCodecType::Audio {
+                let pcm_tx = start_audio_playback_loop_with_mute(Arc::clone(&cancel_trk), spk_trk);
+                tokio::spawn(async move {
+                    let Ok(mut decoder) = OpusCodecEngine::new() else {
+                        return;
+                    };
+                    let mut pcm_buf = [0i16; crate::webrtc::audio::OPUS_FRAME_SAMPLES];
+                    while !cancel_trk.load(Ordering::Relaxed) {
+                        match track.read_rtp().await {
+                            Ok((pkt, _)) => {
+                                if let Ok(n) = decoder.decode_frame(&pkt.payload, &mut pcm_buf, false) {
+                                    let _ = pcm_tx.try_send(pcm_buf[..n].to_vec());
+                                }
+                            }
+                            Err(_) => break,
+                        }
+                    }
+                });
+                return;
+            }
             let (au_tx, mut au_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(8);
             let cancel_rtp = Arc::clone(&cancel_trk);
             tokio::spawn(async move {
@@ -363,6 +426,8 @@ pub async fn start_viewer_session(
         peer,
         chat_dc: chat_dc_slot,
         cancel,
+        mic_enabled,
+        speaker_muted,
         rt: tokio::runtime::Handle::current(),
         ice_gate: Arc::new(Mutex::new((false, Vec::new()))),
     })
@@ -377,9 +442,60 @@ pub async fn start_host_session(
 ) -> Result<NativeWebRtcHandle, String> {
     let peer = build_peer_connection().await?;
     let cancel = Arc::new(AtomicBool::new(false));
+    let mic_enabled = Arc::new(AtomicBool::new(true));
+    let speaker_muted = Arc::new(AtomicBool::new(false));
     let chat_dc_slot = Arc::new(Mutex::new(None));
 
     wire_ice(&peer, session_id.clone(), signal_tx.clone());
+
+    // Incoming viewer microphone (Opus) playback on host
+    let cancel_ha = Arc::clone(&cancel);
+    let spk_ha = Arc::clone(&speaker_muted);
+    peer.on_track(Box::new(move |track, _, _| {
+        let cancel_trk = Arc::clone(&cancel_ha);
+        let spk_trk = Arc::clone(&spk_ha);
+        Box::pin(async move {
+            if track.kind() == RTPCodecType::Audio {
+                let pcm_tx = start_audio_playback_loop_with_mute(Arc::clone(&cancel_trk), spk_trk);
+                tokio::spawn(async move {
+                    let Ok(mut decoder) = OpusCodecEngine::new() else {
+                        return;
+                    };
+                    let mut pcm_buf = [0i16; crate::webrtc::audio::OPUS_FRAME_SAMPLES];
+                    while !cancel_trk.load(Ordering::Relaxed) {
+                        match track.read_rtp().await {
+                            Ok((pkt, _)) => {
+                                if let Ok(n) = decoder.decode_frame(&pkt.payload, &mut pcm_buf, false) {
+                                    let _ = pcm_tx.try_send(pcm_buf[..n].to_vec());
+                                }
+                            }
+                            Err(_) => break,
+                        }
+                    }
+                });
+            }
+        })
+    }));
+
+    // Outgoing host microphone (Opus)
+    let host_audio_track = Arc::new(TrackLocalStaticSample::new(
+        RTCRtpCodecCapability {
+            mime_type: MIME_TYPE_OPUS.to_owned(),
+            clock_rate: 48000,
+            channels: 2,
+            ..Default::default()
+        },
+        "audio".to_owned(),
+        "deskstream-native-audio".to_owned(),
+    ));
+    let _ = peer
+        .add_track(Arc::clone(&host_audio_track) as Arc<dyn TrackLocal + Send + Sync>)
+        .await;
+    start_audio_capture_loop(
+        host_audio_track,
+        Arc::clone(&cancel),
+        Arc::clone(&mic_enabled),
+    );
 
     let dc_slot = Arc::clone(&chat_dc_slot);
     peer.on_data_channel(Box::new(move |dc| {
@@ -523,6 +639,8 @@ pub async fn start_host_session(
         peer,
         chat_dc: chat_dc_slot,
         cancel,
+        mic_enabled,
+        speaker_muted,
         rt: tokio::runtime::Handle::current(),
         // The remote offer is already applied, so candidates can be added immediately.
         ice_gate: Arc::new(Mutex::new((true, Vec::new()))),

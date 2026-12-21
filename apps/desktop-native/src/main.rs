@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod core;
 mod platform;
 mod signaling;
 mod webrtc;
@@ -72,6 +73,8 @@ struct DeskStreamNativeApp {
     remote_resolution: String,
     rendered_frames: u64,
     show_chat_panel: bool,
+    mic_enabled: bool,
+    speaker_muted: bool,
     chat_input: String,
     chat_messages: Vec<(String, String)>,
     recents: Vec<RecentSession>,
@@ -175,6 +178,8 @@ impl Default for DeskStreamNativeApp {
             remote_resolution: "Waiting for remote frame...".to_string(),
             rendered_frames: 0,
             show_chat_panel: false,
+            mic_enabled: true,
+            speaker_muted: false,
             chat_input: String::new(),
             chat_messages: Vec::new(),
             recents: Vec::new(),
@@ -1059,6 +1064,38 @@ impl eframe::App for DeskStreamNativeApp {
                                 .clicked()
                             {
                                 self.fit_mode_fill = !self.fit_mode_fill;
+                            }
+                            if ui
+                                .button(if self.speaker_muted {
+                                    "Speaker: OFF"
+                                } else {
+                                    "Speaker: ON"
+                                })
+                                .clicked()
+                            {
+                                self.speaker_muted = !self.speaker_muted;
+                                if let Some(h) = &self.webrtc_handle {
+                                    h.speaker_muted.store(
+                                        self.speaker_muted,
+                                        std::sync::atomic::Ordering::Relaxed,
+                                    );
+                                }
+                            }
+                            if ui
+                                .button(if self.mic_enabled {
+                                    "Mic: ON"
+                                } else {
+                                    "Mic: OFF"
+                                })
+                                .clicked()
+                            {
+                                self.mic_enabled = !self.mic_enabled;
+                                if let Some(h) = &self.webrtc_handle {
+                                    h.mic_enabled.store(
+                                        self.mic_enabled,
+                                        std::sync::atomic::Ordering::Relaxed,
+                                    );
+                                }
                             }
                             if ui
                                 .button(if self.show_chat_panel {
