@@ -83,6 +83,7 @@ pub fn spawn_signaling_worker(
     std::thread::Builder::new()
         .name("ds-native-signal".into())
         .spawn(move || {
+            let _ = rustls::crypto::ring::default_provider().install_default();
             let rt = match tokio::runtime::Builder::new_multi_thread()
                 .enable_all()
                 .build()
