@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod signaling;
+
 use eframe::egui::{
     self, Align, Color32, Rounding, FontId, Frame, Layout, Margin, RichText, Stroke, Vec2,
 };
@@ -42,6 +44,8 @@ struct DeskStreamNativeApp {
     editing_alias: bool,
     remote_id_input: String,
     status_text: String,
+    signal_rx: std::sync::mpsc::Receiver<signaling::SignalStatus>,
+    signal_online: bool,
     show_incoming_modal: bool,
     perm_view: bool,
     perm_control: bool,
@@ -81,6 +85,8 @@ fn load_local_identity() -> (String, String) {
 impl Default for DeskStreamNativeApp {
     fn default() -> Self {
         let (local_id, local_alias) = load_local_identity();
+        let canonical_id = local_id.replace(' ', "");
+        let signal_rx = signaling::spawn_signaling_status_worker(canonical_id, local_alias.clone());
         Self {
             tab: NavTab::NewSession,
             screen: ViewScreen::Dashboard,
@@ -89,7 +95,9 @@ impl Default for DeskStreamNativeApp {
             local_alias,
             editing_alias: false,
             remote_id_input: String::new(),
-            status_text: "Ready for connections".to_string(),
+            status_text: "Connecting to signaling...".to_string(),
+            signal_rx,
+            signal_online: false,
             show_incoming_modal: false,
             perm_view: true,
             perm_control: true,
@@ -588,6 +596,22 @@ impl DeskStreamNativeApp {
 
 impl eframe::App for DeskStreamNativeApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        while let Ok(st) = self.signal_rx.try_recv() {
+            match st {
+                signaling::SignalStatus::Connecting => {
+                    self.signal_online = false;
+                    self.status_text = "Connecting to signaling...".to_string();
+                }
+                signaling::SignalStatus::Online => {
+                    self.signal_online = true;
+                    self.status_text = "Ready for connections".to_string();
+                }
+                signaling::SignalStatus::Offline(err) => {
+                    self.signal_online = false;
+                    self.status_text = format!("Offline: {err}");
+                }
+            }
+        }
         if self.copied_flash > 0.0 {
             self.copied_flash = (self.copied_flash - ctx.input(|i| i.unstable_dt as f64)).max(0.0);
             ctx.request_repaint();
