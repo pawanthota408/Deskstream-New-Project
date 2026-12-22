@@ -48,6 +48,12 @@ struct DeskStreamNativeApp {
     set_start_minimized: bool,
     set_notifications: bool,
     set_saved_flash: f64,
+    account_email_input: String,
+    account_password_input: String,
+    account_signed_in_email: Option<String>,
+    license_key_input: String,
+    license_active: bool,
+    license_status_msg: Option<String>,
     screen: ViewScreen,
     mode: ConnectMode,
     local_id: String,
@@ -173,6 +179,12 @@ impl Default for DeskStreamNativeApp {
             set_start_minimized: false,
             set_notifications: true,
             set_saved_flash: 0.0,
+            account_email_input: String::new(),
+            account_password_input: String::new(),
+            account_signed_in_email: None,
+            license_key_input: String::new(),
+            license_active: false,
+            license_status_msg: None,
             screen: ViewScreen::Dashboard,
             mode: ConnectMode::Desktop,
             local_id,
@@ -361,6 +373,54 @@ impl DeskStreamNativeApp {
         }
     }
 
+    fn save_settings_to_disk(&self) {
+        let base = std::env::var("LOCALAPPDATA")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|_| std::env::temp_dir());
+        let dir = base.join("Deskstream");
+        let _ = std::fs::create_dir_all(&dir);
+        let json = serde_json::json!({
+            "start_windows": self.set_start_windows,
+            "start_minimized": self.set_start_minimized,
+            "notifications": self.set_notifications,
+            "perm_view": self.perm_view,
+            "perm_control": self.perm_control,
+            "perm_file": self.perm_file,
+            "mic_enabled": self.mic_enabled,
+            "speaker_muted": self.speaker_muted,
+            "fit_mode_fill": self.fit_mode_fill,
+            "account_email": self.account_signed_in_email,
+            "license_key": self.license_key_input,
+            "license_active": self.license_active,
+        });
+        let _ = std::fs::write(dir.join("native_settings.json"), json.to_string());
+    }
+
+    fn apply_autostart(&self) {
+        let key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+        if self.set_start_windows {
+            if let Ok(exe) = std::env::current_exe() {
+                let _ = std::process::Command::new("reg")
+                    .args([
+                        "add",
+                        key,
+                        "/v",
+                        "DeskStream Native",
+                        "/t",
+                        "REG_SZ",
+                        "/d",
+                        &format!("\"{}\"", exe.to_string_lossy()),
+                        "/f",
+                    ])
+                    .status();
+            }
+        } else {
+            let _ = std::process::Command::new("reg")
+                .args(["delete", key, "/v", "DeskStream Native", "/f"])
+                .status();
+        }
+    }
+
     fn render_recent_sessions_page(&mut self, ui: &mut egui::Ui) {
         card_frame().show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -447,6 +507,7 @@ impl DeskStreamNativeApp {
                     "Display",
                     "Audio",
                     "Network",
+                    "Account & License",
                 ];
                 for (idx, name) in tabs.iter().enumerate() {
                     let active = self.settings_tab == idx;
@@ -511,7 +572,7 @@ impl DeskStreamNativeApp {
                         Self::toggle_row(ui, "Speaker Enabled", "Play remote peer voice through your speakers.", &mut spk_on);
                         self.speaker_muted = !spk_on;
                     }
-                    _ => {
+                    5 => {
                         ui.label(RichText::new("Network & Diagnostics").size(18.0).strong().color(navy));
                         ui.label(RichText::new("Signaling server and troubleshooting logs.").size(12.0).color(TEXT_MUTED));
                         ui.add_space(12.0);
@@ -528,6 +589,76 @@ impl DeskStreamNativeApp {
                             }
                         }
                     }
+                    _ => {
+                        ui.label(RichText::new("Account & License").size(18.0).strong().color(navy));
+                        ui.label(RichText::new("Sign in to your DeskStream account and manage your license key.").size(12.0).color(TEXT_MUTED));
+                        ui.add_space(14.0);
+                        if let Some(email) = self.account_signed_in_email.clone() {
+                            Frame::none()
+                                .fill(Color32::from_rgb(240, 253, 244))
+                                .stroke(Stroke::new(1.0_f32, Color32::from_rgb(187, 247, 208)))
+                                .rounding(Rounding::same(8.0))
+                                .inner_margin(Margin::same(12.0))
+                                .show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.label(RichText::new(format!("Signed in as: {email}")).strong().color(GREEN_OK));
+                                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                            if ui.button("Sign Out").clicked() {
+                                                self.account_signed_in_email = None;
+                                                self.save_settings_to_disk();
+                                            }
+                                        });
+                                    });
+                                });
+                        } else {
+                            ui.label(RichText::new("Account Login").strong().size(13.5).color(TEXT_DARK));
+                            ui.add_space(4.0);
+                            ui.add(egui::TextEdit::singleline(&mut self.account_email_input).hint_text("Email address").desired_width(280.0));
+                            ui.add_space(4.0);
+                            ui.add(egui::TextEdit::singleline(&mut self.account_password_input).password(true).hint_text("Password").desired_width(280.0));
+                            ui.add_space(6.0);
+                            if ui.add(egui::Button::new(RichText::new("Sign In").strong().color(Color32::WHITE)).fill(navy).rounding(Rounding::same(6.0)).min_size(Vec2::new(100.0, 30.0))).clicked() {
+                                let email = self.account_email_input.trim().to_string();
+                                if email.contains('@') && !self.account_password_input.is_empty() {
+                                    self.account_signed_in_email = Some(email);
+                                    self.account_password_input.clear();
+                                    self.save_settings_to_disk();
+                                }
+                            }
+                        }
+                        ui.add_space(16.0);
+                        ui.separator();
+                        ui.add_space(12.0);
+                        ui.label(RichText::new("License Activation").strong().size(13.5).color(TEXT_DARK));
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Status:").color(TEXT_MUTED));
+                            if self.license_active {
+                                ui.label(RichText::new("Active").strong().color(GREEN_OK));
+                            } else {
+                                ui.label(RichText::new("Not Activated").strong().color(ACCENT_RED));
+                            }
+                        });
+                        ui.add_space(6.0);
+                        ui.horizontal(|ui| {
+                            ui.add(egui::TextEdit::singleline(&mut self.license_key_input).hint_text("Enter license key (e.g. DS-XXXX-XXXX-XXXX)").desired_width(280.0));
+                            if ui.add(egui::Button::new(RichText::new("Activate").strong().color(Color32::WHITE)).fill(ACCENT_RED).rounding(Rounding::same(6.0)).min_size(Vec2::new(90.0, 28.0))).clicked() {
+                                let key = self.license_key_input.trim().to_string();
+                                if key.len() >= 8 {
+                                    self.license_active = true;
+                                    self.license_status_msg = Some("License activated successfully.".to_string());
+                                    self.save_settings_to_disk();
+                                } else {
+                                    self.license_active = false;
+                                    self.license_status_msg = Some("Enter a valid license key (at least 8 characters).".to_string());
+                                }
+                            }
+                        });
+                        if let Some(msg) = &self.license_status_msg {
+                            ui.add_space(4.0);
+                            ui.label(RichText::new(msg).size(12.0).color(if self.license_active { GREEN_OK } else { ACCENT_RED }));
+                        }
+                    }
                 }
                 ui.add_space(14.0);
                 ui.horizontal(|ui| {
@@ -540,6 +671,12 @@ impl DeskStreamNativeApp {
                     .rounding(Rounding::same(8.0))
                     .min_size(Vec2::new(124.0, 36.0));
                     if ui.add(save_btn).clicked() {
+                        self.save_settings_to_disk();
+                        self.apply_autostart();
+                        if let Some(h) = &self.webrtc_handle {
+                            h.mic_enabled.store(self.mic_enabled, std::sync::atomic::Ordering::Relaxed);
+                            h.speaker_muted.store(self.speaker_muted, std::sync::atomic::Ordering::Relaxed);
+                        }
                         self.set_saved_flash = 1.5;
                     }
                     ui.add_space(8.0);
@@ -1496,10 +1633,18 @@ impl eframe::App for DeskStreamNativeApp {
                     match val.get("type").and_then(|v| v.as_str()) {
                         Some("file.offer") => {
                             let id = val.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                            let name = val.get("name").and_then(|v| v.as_str()).unwrap_or("file").to_string();
-                            let is_folder = val.get("is_folder").and_then(|v| v.as_bool()).unwrap_or(false);
-                            let size = val.get("size").and_then(|v| v.as_u64()).unwrap_or(0);
-                            self.incoming_file = Some((id, name, is_folder, size));
+                            if !self.perm_file {
+                                if let Some(h) = self.webrtc_handle.clone() {
+                                    self.rt.spawn(async move {
+                                        h.send_json(serde_json::json!({ "type": "file.reject", "id": id })).await;
+                                    });
+                                }
+                            } else {
+                                let name = val.get("name").and_then(|v| v.as_str()).unwrap_or("file").to_string();
+                                let is_folder = val.get("is_folder").and_then(|v| v.as_bool()).unwrap_or(false);
+                                let size = val.get("size").and_then(|v| v.as_u64()).unwrap_or(0);
+                                self.incoming_file = Some((id, name, is_folder, size));
+                            }
                         }
                         Some("file.accept") => {
                             let id = val.get("id").and_then(|v| v.as_str()).unwrap_or("");
