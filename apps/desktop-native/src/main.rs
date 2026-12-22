@@ -71,6 +71,7 @@ struct DeskStreamNativeApp {
     fit_mode_fill: bool,
     remote_texture: Option<egui::TextureHandle>,
     logo_texture: Option<egui::TextureHandle>,
+    fss_texture: Option<egui::TextureHandle>,
     remote_resolution: String,
     rendered_frames: u64,
     show_chat_panel: bool,
@@ -186,6 +187,7 @@ impl Default for DeskStreamNativeApp {
             fit_mode_fill: true,
             remote_texture: None,
             logo_texture: None,
+            fss_texture: None,
             remote_resolution: "Waiting for remote frame...".to_string(),
             rendered_frames: 0,
             show_chat_panel: false,
@@ -251,6 +253,17 @@ impl DeskStreamNativeApp {
         ui.vertical(|ui| {
             ui.add_space(6.0);
             // Brand header (official DeskStream logo)
+            if self.fss_texture.is_none() {
+                let img = egui::ColorImage::from_rgba_unmultiplied(
+                    [68, 42],
+                    include_bytes!("../assets/fss_logo.rgba"),
+                );
+                self.fss_texture = Some(ui.ctx().load_texture(
+                    "fss_logo",
+                    img,
+                    egui::TextureOptions::LINEAR,
+                ));
+            }
             if self.logo_texture.is_none() {
                 let img = egui::ColorImage::from_rgba_unmultiplied(
                     [190, 60],
@@ -530,6 +543,10 @@ impl DeskStreamNativeApp {
                                 );
                                 ui.add_space(8.0);
                                 ui.horizontal(|ui| {
+                                    if let Some(fss) = &self.fss_texture {
+                                        ui.add(egui::Image::new(fss).fit_to_exact_size(Vec2::new(56.0, 35.0)));
+                                        ui.add_space(4.0);
+                                    }
                                     ui.label(
                                         RichText::new("FSS")
                                             .size(28.0)
@@ -628,6 +645,36 @@ impl DeskStreamNativeApp {
     }
 
     fn render_dashboard(&mut self, ui: &mut egui::Ui) {
+        let navy = Color32::from_rgb(15, 23, 62);
+        // Dark-navy Hero Banner
+        Frame::none()
+            .fill(Color32::from_rgb(12, 24, 60))
+            .rounding(Rounding::same(12.0))
+            .inner_margin(Margin::symmetric(22.0, 16.0))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Desk").size(26.0).strong().color(Color32::WHITE));
+                            ui.label(RichText::new("Stream").size(26.0).strong().color(ACCENT_RED));
+                        });
+                        ui.label(
+                            RichText::new("Secure Remote Desktop Access")
+                                .size(13.0)
+                                .color(Color32::from_rgb(203, 213, 225)),
+                        );
+                        ui.add_space(6.0);
+                        ui.label(
+                            RichText::new("Secure   |   Fast   |   Lightweight   |   Reliable")
+                                .size(11.5)
+                                .color(Color32::from_rgb(148, 163, 184)),
+                        );
+                    });
+                });
+            });
+        ui.add_space(12.0);
+
         // Top two cards side by side
         ui.columns(2, |cols| {
             // Left card: This Device
