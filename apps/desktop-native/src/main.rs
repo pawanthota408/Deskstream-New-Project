@@ -472,29 +472,40 @@ impl DeskStreamNativeApp {
             .map(|d| d.as_secs())
             .unwrap_or(0);
         let out_file = dir.join(format!("deskstream_rec_{ts}.mp4"));
-        let wav_file = dir.join(format!("deskstream_rec_{ts}_audio.wav"));
         let record_mic = self.rec_mic_mode == 1;
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let shared_audio: Arc<std::sync::Mutex<(u32, u16, Vec<i16>)>> =
+            Arc::new(std::sync::Mutex::new((48000, 1, Vec::new())));
+        let audio_done = Arc::new(std::sync::atomic::AtomicBool::new(!record_mic));
         if record_mic {
             let stop_a = Arc::clone(&stop);
-            let wav_t = wav_file.clone();
+            let audio_c = Arc::clone(&shared_audio);
+            let done_a = Arc::clone(&audio_done);
             std::thread::spawn(move || {
                 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-                use std::io::Write;
                 let host = cpal::default_host();
-                let Some(device) = host.default_input_device() else { return; };
-                let Ok(cfg) = device.default_input_config() else { return; };
+                let Some(device) = host.default_input_device() else {
+                    done_a.store(true, std::sync::atomic::Ordering::Relaxed);
+                    return;
+                };
+                let Ok(cfg) = device.default_input_config() else {
+                    done_a.store(true, std::sync::atomic::Ordering::Relaxed);
+                    return;
+                };
                 let sample_rate = cfg.sample_rate().0;
                 let channels = cfg.channels();
-                let pcm_buf: Arc<std::sync::Mutex<Vec<i16>>> = Arc::new(std::sync::Mutex::new(Vec::new()));
-                let pcm_c = Arc::clone(&pcm_buf);
+                if let Ok(mut g) = audio_c.lock() {
+                    g.0 = sample_rate;
+                    g.1 = channels;
+                }
                 let err_fn = |e| eprintln!("rec audio err: {e}");
+                let audio_cb = Arc::clone(&audio_c);
                 let stream = match cfg.sample_format() {
                     cpal::SampleFormat::F32 => device.build_input_stream(
                         &cfg.into(),
                         move |data: &[f32], _| {
-                            if let Ok(mut g) = pcm_c.lock() {
-                                for &s in data { g.push((s.clamp(-1.0, 1.0) * 32767.0) as i16); }
+                            if let Ok(mut g) = audio_cb.lock() {
+                                for &s in data { g.2.push((s.clamp(-1.0, 1.0) * 32767.0) as i16); }
                             }
                         },
                         err_fn,
@@ -503,7 +514,7 @@ impl DeskStreamNativeApp {
                     cpal::SampleFormat::I16 => device.build_input_stream(
                         &cfg.into(),
                         move |data: &[i16], _| {
-                            if let Ok(mut g) = pcm_c.lock() { g.extend_from_slice(data); }
+                            if let Ok(mut g) = audio_cb.lock() { g.2.extend_from_slice(data); }
                         },
                         err_fn,
                         None,
@@ -511,14 +522,17 @@ impl DeskStreamNativeApp {
                     cpal::SampleFormat::U16 => device.build_input_stream(
                         &cfg.into(),
                         move |data: &[u16], _| {
-                            if let Ok(mut g) = pcm_c.lock() {
-                                for &s in data { g.push(s as i16 - i16::MIN); }
+                            if let Ok(mut g) = audio_cb.lock() {
+                                for &s in data { g.2.push(s as i16 - i16::MIN); }
                             }
                         },
                         err_fn,
                         None,
                     ),
-                    _ => return,
+                    _ => {
+                        done_a.store(true, std::sync::atomic::Ordering::Relaxed);
+                        return;
+                    }
                 };
                 if let Ok(s) = stream {
                     let _ = s.play();
@@ -527,33 +541,12 @@ impl DeskStreamNativeApp {
                     }
                     drop(s);
                 }
-                if let Ok(samples) = pcm_buf.lock() {
-                    if !samples.is_empty() {
-                        if let Ok(mut f) = std::fs::File::create(&wav_t) {
-                            let data_len = (samples.len() * 2) as u32;
-                            let byte_rate = sample_rate * channels as u32 * 2;
-                            let block_align = channels * 2;
-                            let _ = f.write_all(b"RIFF");
-                            let _ = f.write_all(&(36 + data_len).to_le_bytes());
-                            let _ = f.write_all(b"WAVEfmt ");
-                            let _ = f.write_all(&16u32.to_le_bytes());
-                            let _ = f.write_all(&1u16.to_le_bytes()); // PCM
-                            let _ = f.write_all(&channels.to_le_bytes());
-                            let _ = f.write_all(&sample_rate.to_le_bytes());
-                            let _ = f.write_all(&byte_rate.to_le_bytes());
-                            let _ = f.write_all(&block_align.to_le_bytes());
-                            let _ = f.write_all(&16u16.to_le_bytes());
-                            let _ = f.write_all(b"data");
-                            let _ = f.write_all(&data_len.to_le_bytes());
-                            for &s in samples.iter() {
-                                let _ = f.write_all(&s.to_le_bytes());
-                            }
-                        }
-                    }
-                };
+                done_a.store(true, std::sync::atomic::Ordering::Relaxed);
             });
         }
         let stop_t = Arc::clone(&stop);
+        let audio_v = Arc::clone(&shared_audio);
+        let done_v = Arc::clone(&audio_done);
         let out_t = out_file.clone();
         std::thread::spawn(move || {
             let fps = 30u32;
@@ -584,13 +577,25 @@ impl DeskStreamNativeApp {
                 }
             }
             worker.stop();
-            if let Some(mx) = muxer {
+            // Wait briefly for the audio thread to finish flushing
+            for _ in 0..50 {
+                if done_v.load(std::sync::atomic::Ordering::Relaxed) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            if let Some(mut mx) = muxer {
+                if let Ok(g) = audio_v.lock() {
+                    if !g.2.is_empty() {
+                        mx.set_audio_pcm(g.0, g.1, &g.2);
+                    }
+                }
                 let _ = mx.write_to_file(&out_t);
             }
         });
         self.rec_stop = Some(stop);
         self.rec_path = Some(out_file.clone());
-        self.rec_status = Some(format!("Recording MP4 to {}", out_file.display()));
+        self.rec_status = Some(format!("Recording combined Video+Audio MP4 to {}", out_file.display()));
     }
 
     fn render_recent_sessions_page(&mut self, ui: &mut egui::Ui) {

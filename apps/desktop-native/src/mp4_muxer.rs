@@ -11,6 +11,9 @@ pub struct SimpleMp4Muxer {
     sps: Option<Vec<u8>>,
     pps: Option<Vec<u8>>,
     samples: Vec<(Vec<u8>, bool)>, // (avcc_bytes, is_keyframe)
+    audio_sample_rate: u32,
+    audio_channels: u16,
+    audio_pcm_be: Vec<u8>, // 16-bit big-endian PCM ('twos') for wide player support
 }
 
 impl SimpleMp4Muxer {
@@ -22,6 +25,19 @@ impl SimpleMp4Muxer {
             sps: None,
             pps: None,
             samples: Vec::new(),
+            audio_sample_rate: 48000,
+            audio_channels: 1,
+            audio_pcm_be: Vec::new(),
+        }
+    }
+
+    pub fn set_audio_pcm(&mut self, sample_rate: u32, channels: u16, samples: &[i16]) {
+        self.audio_sample_rate = sample_rate.max(8000);
+        self.audio_channels = channels.max(1);
+        self.audio_pcm_be.clear();
+        self.audio_pcm_be.reserve(samples.len() * 2);
+        for &s in samples {
+            self.audio_pcm_be.extend_from_slice(&s.to_be_bytes());
         }
     }
 
@@ -92,6 +108,11 @@ impl SimpleMp4Muxer {
                 sync_samples.push((i + 1) as u32);
             }
             mdat_body.extend_from_slice(bytes);
+        }
+        let audio_chunk_offset = mdat_data_start + mdat_body.len() as u32;
+        let has_audio = !self.audio_pcm_be.is_empty();
+        if has_audio {
+            mdat_body.extend_from_slice(&self.audio_pcm_be);
         }
         let mdat_box = make_box(b"mdat", &mdat_body);
 
@@ -280,6 +301,113 @@ impl SimpleMp4Muxer {
         let mut moov_body = Vec::new();
         moov_body.extend_from_slice(&mvhd_box);
         moov_body.extend_from_slice(&trak_box);
+        if has_audio {
+            let num_frames = (self.audio_pcm_be.len() / (2 * self.audio_channels as usize)) as u32;
+            let audio_dur = ((num_frames as u64 * timescale as u64) / self.audio_sample_rate as u64) as u32;
+            let mut a_tkhd = Vec::new();
+            a_tkhd.extend_from_slice(&3u32.to_be_bytes());
+            a_tkhd.extend_from_slice(&0u32.to_be_bytes());
+            a_tkhd.extend_from_slice(&0u32.to_be_bytes());
+            a_tkhd.extend_from_slice(&2u32.to_be_bytes()); // track_id 2
+            a_tkhd.extend_from_slice(&0u32.to_be_bytes());
+            a_tkhd.extend_from_slice(&audio_dur.to_be_bytes());
+            a_tkhd.extend_from_slice(&[0u8; 8]);
+            a_tkhd.extend_from_slice(&0u16.to_be_bytes());
+            a_tkhd.extend_from_slice(&0u16.to_be_bytes());
+            a_tkhd.extend_from_slice(&0x0100u16.to_be_bytes());
+            a_tkhd.extend_from_slice(&0u16.to_be_bytes());
+            a_tkhd.extend_from_slice(&UNITY_MATRIX);
+            a_tkhd.extend_from_slice(&0u32.to_be_bytes());
+            a_tkhd.extend_from_slice(&0u32.to_be_bytes());
+            let a_tkhd_box = make_box(b"tkhd", &a_tkhd);
+
+            let mut a_mdhd = Vec::new();
+            a_mdhd.extend_from_slice(&0u32.to_be_bytes());
+            a_mdhd.extend_from_slice(&0u32.to_be_bytes());
+            a_mdhd.extend_from_slice(&0u32.to_be_bytes());
+            a_mdhd.extend_from_slice(&self.audio_sample_rate.to_be_bytes());
+            a_mdhd.extend_from_slice(&num_frames.to_be_bytes());
+            a_mdhd.extend_from_slice(&0x55c4u16.to_be_bytes());
+            a_mdhd.extend_from_slice(&0u16.to_be_bytes());
+            let a_mdhd_box = make_box(b"mdhd", &a_mdhd);
+
+            let mut a_hdlr = Vec::new();
+            a_hdlr.extend_from_slice(&0u32.to_be_bytes());
+            a_hdlr.extend_from_slice(&0u32.to_be_bytes());
+            a_hdlr.extend_from_slice(b"soun");
+            a_hdlr.extend_from_slice(&[0u8; 12]);
+            a_hdlr.extend_from_slice(b"SoundHandler\0");
+            let a_hdlr_box = make_box(b"hdlr", &a_hdlr);
+
+            let smhd_box = make_box(b"smhd", &[0u8; 8]);
+            let mut twos = Vec::new();
+            twos.extend_from_slice(&[0u8; 6]);
+            twos.extend_from_slice(&1u16.to_be_bytes());
+            twos.extend_from_slice(&[0u8; 8]);
+            twos.extend_from_slice(&self.audio_channels.to_be_bytes());
+            twos.extend_from_slice(&16u16.to_be_bytes());
+            twos.extend_from_slice(&0u32.to_be_bytes());
+            twos.extend_from_slice(&(self.audio_sample_rate << 16).to_be_bytes());
+            let twos_box = make_box(b"twos", &twos);
+
+            let mut a_stsd = Vec::new();
+            a_stsd.extend_from_slice(&0u32.to_be_bytes());
+            a_stsd.extend_from_slice(&1u32.to_be_bytes());
+            a_stsd.extend_from_slice(&twos_box);
+            let a_stsd_box = make_box(b"stsd", &a_stsd);
+
+            let mut a_stts = Vec::new();
+            a_stts.extend_from_slice(&0u32.to_be_bytes());
+            a_stts.extend_from_slice(&1u32.to_be_bytes());
+            a_stts.extend_from_slice(&num_frames.to_be_bytes());
+            a_stts.extend_from_slice(&1u32.to_be_bytes());
+            let a_stts_box = make_box(b"stts", &a_stts);
+
+            let mut a_stsc = Vec::new();
+            a_stsc.extend_from_slice(&0u32.to_be_bytes());
+            a_stsc.extend_from_slice(&1u32.to_be_bytes());
+            a_stsc.extend_from_slice(&1u32.to_be_bytes());
+            a_stsc.extend_from_slice(&num_frames.to_be_bytes());
+            a_stsc.extend_from_slice(&1u32.to_be_bytes());
+            let a_stsc_box = make_box(b"stsc", &a_stsc);
+
+            let mut a_stsz = Vec::new();
+            a_stsz.extend_from_slice(&0u32.to_be_bytes());
+            a_stsz.extend_from_slice(&(2u32 * self.audio_channels as u32).to_be_bytes());
+            a_stsz.extend_from_slice(&num_frames.to_be_bytes());
+            let a_stsz_box = make_box(b"stsz", &a_stsz);
+
+            let mut a_stco = Vec::new();
+            a_stco.extend_from_slice(&0u32.to_be_bytes());
+            a_stco.extend_from_slice(&1u32.to_be_bytes());
+            a_stco.extend_from_slice(&audio_chunk_offset.to_be_bytes());
+            let a_stco_box = make_box(b"stco", &a_stco);
+
+            let mut a_stbl = Vec::new();
+            a_stbl.extend_from_slice(&a_stsd_box);
+            a_stbl.extend_from_slice(&a_stts_box);
+            a_stbl.extend_from_slice(&a_stsc_box);
+            a_stbl.extend_from_slice(&a_stsz_box);
+            a_stbl.extend_from_slice(&a_stco_box);
+            let a_stbl_box = make_box(b"stbl", &a_stbl);
+
+            let mut a_minf = Vec::new();
+            a_minf.extend_from_slice(&smhd_box);
+            a_minf.extend_from_slice(&dinf_box);
+            a_minf.extend_from_slice(&a_stbl_box);
+            let a_minf_box = make_box(b"minf", &a_minf);
+
+            let mut a_mdia = Vec::new();
+            a_mdia.extend_from_slice(&a_mdhd_box);
+            a_mdia.extend_from_slice(&a_hdlr_box);
+            a_mdia.extend_from_slice(&a_minf_box);
+            let a_mdia_box = make_box(b"mdia", &a_mdia);
+
+            let mut a_trak = Vec::new();
+            a_trak.extend_from_slice(&a_tkhd_box);
+            a_trak.extend_from_slice(&a_mdia_box);
+            moov_body.extend_from_slice(&make_box(b"trak", &a_trak));
+        }
         let moov_box = make_box(b"moov", &moov_body);
 
         let mut f = File::create(path)?;
