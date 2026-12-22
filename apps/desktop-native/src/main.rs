@@ -43,6 +43,11 @@ struct RecentSession {
 
 struct DeskStreamNativeApp {
     tab: NavTab,
+    settings_tab: usize,
+    set_start_windows: bool,
+    set_start_minimized: bool,
+    set_notifications: bool,
+    set_saved_flash: f64,
     screen: ViewScreen,
     mode: ConnectMode,
     local_id: String,
@@ -163,6 +168,11 @@ impl Default for DeskStreamNativeApp {
         let (chat_in_tx, chat_in_rx) = std::sync::mpsc::channel();
         Self {
             tab: NavTab::NewSession,
+            settings_tab: 0,
+            set_start_windows: true,
+            set_start_minimized: false,
+            set_notifications: true,
+            set_saved_flash: 0.0,
             screen: ViewScreen::Dashboard,
             mode: ConnectMode::Desktop,
             local_id,
@@ -381,45 +391,178 @@ impl DeskStreamNativeApp {
         });
     }
 
-    fn render_settings_page(&mut self, ui: &mut egui::Ui) {
-        card_frame().show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(RichText::new("Settings").size(20.0).strong().color(TEXT_DARK));
-            ui.add_space(4.0);
-            ui.label(
-                RichText::new("Audio, permissions, and connection preferences.")
-                    .size(12.5)
-                    .color(TEXT_MUTED),
-            );
-            ui.add_space(16.0);
-            ui.label(RichText::new("Default Incoming Permissions").strong().size(14.0).color(TEXT_DARK));
-            ui.add_space(6.0);
-            ui.checkbox(&mut self.perm_view, "Allow remote to View Screen");
-            ui.checkbox(&mut self.perm_control, "Allow remote to Control Input (Mouse & Keyboard)");
-            ui.checkbox(&mut self.perm_file, "Allow File & Folder Transfer");
-            ui.add_space(14.0);
-            ui.label(RichText::new("Audio Defaults").strong().size(14.0).color(TEXT_DARK));
-            ui.add_space(6.0);
-            ui.checkbox(&mut self.mic_enabled, "Enable Microphone by default");
-            let mut spk_on = !self.speaker_muted;
-            if ui.checkbox(&mut spk_on, "Enable Speaker by default").changed() {
-                self.speaker_muted = !spk_on;
-            }
-            ui.add_space(14.0);
-            ui.label(RichText::new("Diagnostics").strong().size(14.0).color(TEXT_DARK));
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Signaling Server:").color(TEXT_MUTED));
-                ui.label(RichText::new("wss://signal.friendssoftwaresolutions.in/ws").strong().color(TEXT_DARK));
+    fn toggle_row(ui: &mut egui::Ui, title: &str, desc: &str, value: &mut bool) {
+        Frame::none()
+            .fill(Color32::from_rgb(248, 250, 252))
+            .stroke(Stroke::new(1.0_f32, BORDER_LIGHT))
+            .rounding(Rounding::same(8.0))
+            .inner_margin(Margin::symmetric(14.0, 10.0))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new(title).size(13.5).strong().color(TEXT_DARK));
+                        ui.label(RichText::new(desc).size(11.5).color(TEXT_MUTED));
+                    });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let desired = Vec2::new(42.0, 22.0);
+                        let (rect, resp) = ui.allocate_exact_size(desired, egui::Sense::click());
+                        if resp.clicked() {
+                            *value = !*value;
+                        }
+                        let bg = if *value { ACCENT_RED } else { Color32::from_rgb(203, 213, 225) };
+                        ui.painter().rect_filled(rect, Rounding::same(11.0), bg);
+                        let cx = if *value { rect.right() - 11.0 } else { rect.left() + 11.0 };
+                        ui.painter().circle_filled(egui::pos2(cx, rect.center().y), 8.0, Color32::WHITE);
+                    });
+                });
             });
-            ui.add_space(6.0);
-            if ui.button("Open Logs Folder").clicked() {
-                if let Ok(base) = std::env::var("LOCALAPPDATA") {
-                    let path = std::path::PathBuf::from(base).join("Deskstream").join("logs");
-                    let _ = std::fs::create_dir_all(&path);
-                    let _ = std::process::Command::new("explorer").arg(path).spawn();
+        ui.add_space(6.0);
+    }
+
+    fn render_settings_page(&mut self, ui: &mut egui::Ui) {
+        let navy = Color32::from_rgb(15, 23, 62);
+        ui.label(RichText::new("Settings").size(24.0).strong().color(navy));
+        ui.label(
+            RichText::new("Configure DeskStream to work the way you want.")
+                .size(12.5)
+                .color(TEXT_MUTED),
+        );
+        let (bar_rect, _) = ui.allocate_exact_size(Vec2::new(140.0, 4.0), egui::Sense::hover());
+        ui.painter().rect_filled(bar_rect, Rounding::same(2.0), BORDER_LIGHT);
+        ui.painter().rect_filled(
+            egui::Rect::from_min_size(bar_rect.min, Vec2::new(44.0, 4.0)),
+            Rounding::same(2.0),
+            ACCENT_RED,
+        );
+        ui.add_space(14.0);
+
+        ui.horizontal_top(|ui| {
+            // Left sub-nav
+            ui.vertical(|ui| {
+                ui.set_width(175.0);
+                let tabs = [
+                    "General",
+                    "Security",
+                    "Remote Access",
+                    "Display",
+                    "Audio",
+                    "Network",
+                ];
+                for (idx, name) in tabs.iter().enumerate() {
+                    let active = self.settings_tab == idx;
+                    let fill = if active { ACCENT_RED_SOFT } else { Color32::TRANSPARENT };
+                    let color = if active { ACCENT_RED } else { TEXT_DARK };
+                    let btn = egui::Button::new(RichText::new(*name).size(13.5).strong().color(color))
+                        .fill(fill)
+                        .stroke(Stroke::NONE)
+                        .rounding(Rounding::same(8.0))
+                        .min_size(Vec2::new(170.0, 36.0));
+                    if ui.add(btn).clicked() {
+                        self.settings_tab = idx;
+                    }
+                    ui.add_space(4.0);
                 }
-            }
+            });
+
+            ui.add_space(14.0);
+
+            // Right card
+            card_frame().inner_margin(Margin::same(20.0)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                match self.settings_tab {
+                    0 => {
+                        ui.label(RichText::new("General Settings").size(18.0).strong().color(navy));
+                        ui.label(RichText::new("Basic application preferences and behavior.").size(12.0).color(TEXT_MUTED));
+                        ui.add_space(12.0);
+                        Self::toggle_row(ui, "Start with Windows", "Launch DeskStream automatically when Windows starts.", &mut self.set_start_windows);
+                        Self::toggle_row(ui, "Start Minimized", "Start DeskStream in the system tray.", &mut self.set_start_minimized);
+                        Self::toggle_row(ui, "Show Notifications", "Get notified about connections, messages and file transfers.", &mut self.set_notifications);
+                    }
+                    1 => {
+                        ui.label(RichText::new("Security & Permissions").size(18.0).strong().color(navy));
+                        ui.label(RichText::new("Default permissions for incoming connections.").size(12.0).color(TEXT_MUTED));
+                        ui.add_space(12.0);
+                        Self::toggle_row(ui, "Allow View Screen", "Permit remote peer to see your display.", &mut self.perm_view);
+                        Self::toggle_row(ui, "Allow Control Input", "Permit remote mouse clicks and keyboard input.", &mut self.perm_control);
+                        Self::toggle_row(ui, "Allow File Transfer", "Permit incoming file and folder transfer requests.", &mut self.perm_file);
+                    }
+                    2 => {
+                        ui.label(RichText::new("Remote Access").size(18.0).strong().color(navy));
+                        ui.label(RichText::new("Default session behavior.").size(12.0).color(TEXT_MUTED));
+                        ui.add_space(12.0);
+                        let mut full_ctrl = self.mode == ConnectMode::Desktop;
+                        Self::toggle_row(ui, "Full Control by Default", "Start outgoing sessions in Desktop (Full Control) mode.", &mut full_ctrl);
+                        self.mode = if full_ctrl { ConnectMode::Desktop } else { ConnectMode::ViewOnly };
+                    }
+                    3 => {
+                        ui.label(RichText::new("Display").size(18.0).strong().color(navy));
+                        ui.label(RichText::new("Remote viewport scaling and quality.").size(12.0).color(TEXT_MUTED));
+                        ui.add_space(12.0);
+                        Self::toggle_row(ui, "Screen Fit to Window", "Scale remote screen to fit your window (turn off for 1:1 sharpness).", &mut self.fit_mode_fill);
+                        ui.label(RichText::new("Target Encoding: 1080p H.264 @ 6 Mbps (30 FPS)").size(12.0).color(TEXT_MUTED));
+                    }
+                    4 => {
+                        ui.label(RichText::new("Audio").size(18.0).strong().color(navy));
+                        ui.label(RichText::new("WebRTC Opus bidirectional voice defaults.").size(12.0).color(TEXT_MUTED));
+                        ui.add_space(12.0);
+                        Self::toggle_row(ui, "Microphone Enabled", "Stream your microphone to the remote peer.", &mut self.mic_enabled);
+                        let mut spk_on = !self.speaker_muted;
+                        Self::toggle_row(ui, "Speaker Enabled", "Play remote peer voice through your speakers.", &mut spk_on);
+                        self.speaker_muted = !spk_on;
+                    }
+                    _ => {
+                        ui.label(RichText::new("Network & Diagnostics").size(18.0).strong().color(navy));
+                        ui.label(RichText::new("Signaling server and troubleshooting logs.").size(12.0).color(TEXT_MUTED));
+                        ui.add_space(12.0);
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Signaling Server:").color(TEXT_MUTED));
+                            ui.label(RichText::new("wss://signal.friendssoftwaresolutions.in/ws").strong().color(TEXT_DARK));
+                        });
+                        ui.add_space(10.0);
+                        if ui.button("Open Logs Folder").clicked() {
+                            if let Ok(base) = std::env::var("LOCALAPPDATA") {
+                                let path = std::path::PathBuf::from(base).join("Deskstream").join("logs");
+                                let _ = std::fs::create_dir_all(&path);
+                                let _ = std::process::Command::new("explorer").arg(path).spawn();
+                            }
+                        }
+                    }
+                }
+                ui.add_space(14.0);
+                ui.horizontal(|ui| {
+                    let save_btn = egui::Button::new(
+                        RichText::new(if self.set_saved_flash > 0.0 { "Saved!" } else { "Save Changes" })
+                            .strong()
+                            .color(Color32::WHITE),
+                    )
+                    .fill(ACCENT_RED)
+                    .rounding(Rounding::same(8.0))
+                    .min_size(Vec2::new(124.0, 36.0));
+                    if ui.add(save_btn).clicked() {
+                        self.set_saved_flash = 1.5;
+                    }
+                    ui.add_space(8.0);
+                    let reset_btn = egui::Button::new(RichText::new("Reset to Default").color(TEXT_DARK))
+                        .fill(BG_CARD)
+                        .stroke(Stroke::new(1.0_f32, BORDER_LIGHT))
+                        .rounding(Rounding::same(8.0))
+                        .min_size(Vec2::new(124.0, 36.0));
+                    if ui.add(reset_btn).clicked() {
+                        self.set_start_windows = true;
+                        self.set_start_minimized = false;
+                        self.set_notifications = true;
+                        self.perm_view = true;
+                        self.perm_control = true;
+                        self.perm_file = true;
+                        self.mic_enabled = true;
+                        self.speaker_muted = false;
+                        self.fit_mode_fill = true;
+                    }
+                });
+                if self.set_saved_flash > 0.0 {
+                    self.set_saved_flash = (self.set_saved_flash - ui.ctx().input(|i| i.unstable_dt as f64)).max(0.0);
+                }
+            });
         });
     }
 
