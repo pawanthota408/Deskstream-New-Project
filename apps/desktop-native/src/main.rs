@@ -468,6 +468,7 @@ impl DeskStreamNativeApp {
 
             // Right card
             card_frame().inner_margin(Margin::same(20.0)).show(ui, |ui| {
+                ui.vertical(|ui| {
                 ui.set_width(ui.available_width());
                 match self.settings_tab {
                     0 => {
@@ -562,6 +563,7 @@ impl DeskStreamNativeApp {
                 if self.set_saved_flash > 0.0 {
                     self.set_saved_flash = (self.set_saved_flash - ui.ctx().input(|i| i.unstable_dt as f64)).max(0.0);
                 }
+                });
             });
         });
     }
