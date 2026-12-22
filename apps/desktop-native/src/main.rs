@@ -2009,8 +2009,97 @@ impl eframe::App for DeskStreamNativeApp {
 
         let is_viewer_session = self.screen == ViewScreen::ActiveSession && self.is_caller;
         let is_host_session = self.screen == ViewScreen::ActiveSession && !self.is_caller;
-        // Top bar for Active Viewer Session only (Host sees floating circular button instead)
+        // Keep Host window always-on-top so floating controls & chat stay visible over any app.
+        ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(if is_host_session {
+            egui::WindowLevel::AlwaysOnTop
+        } else {
+            egui::WindowLevel::Normal
+        }));
+        // Viewer uses full-screen overlay pill toolbar instead of a solid top bar.
         if is_viewer_session {
+            egui::Area::new(egui::Id::new("viewer_overlay_toolbar"))
+                .movable(true)
+                .default_pos(egui::pos2(240.0, 12.0))
+                .order(egui::Order::Foreground)
+                .show(ctx, |ui| {
+                    Frame::none()
+                        .fill(Color32::from_rgba_unmultiplied(15, 23, 42, 225))
+                        .stroke(Stroke::new(1.0_f32, Color32::from_rgb(71, 85, 105)))
+                        .rounding(Rounding::same(22.0))
+                        .inner_margin(Margin::symmetric(12.0, 6.0))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(format!("● {}", fmt_id(&self.remote_id_input)))
+                                        .size(12.0)
+                                        .strong()
+                                        .color(GREEN_OK),
+                                );
+                                ui.separator();
+                                let is_rec = self.rec_stop.is_some();
+                                let rec_btn = egui::Button::new(
+                                    RichText::new(if is_rec { "■ Stop" } else { "● Rec" })
+                                        .strong()
+                                        .color(if is_rec { Color32::WHITE } else { ACCENT_RED }),
+                                )
+                                .fill(if is_rec { ACCENT_RED } else { Color32::from_rgb(30, 41, 59) })
+                                .rounding(Rounding::same(12.0));
+                                if ui.add(rec_btn).on_hover_text("Start / Stop Screen Recording").clicked() {
+                                    self.toggle_screen_recording();
+                                }
+                                if ui.add(egui::Button::new(RichText::new("⇄ Swap").color(Color32::WHITE)).fill(Color32::from_rgb(30, 41, 59)).rounding(Rounding::same(12.0))).on_hover_text("Request Swap Screen").clicked() {
+                                    if let Some(h) = self.webrtc_handle.clone() {
+                                        self.swap_status_msg = Some("Waiting for remote peer to accept swap...".to_string());
+                                        self.rt.spawn(async move {
+                                            h.send_json(serde_json::json!({ "type": "role.swap.request" })).await;
+                                        });
+                                    }
+                                }
+                                if ui.add(egui::Button::new(RichText::new("📁 Files").color(Color32::WHITE)).fill(Color32::from_rgb(30, 41, 59)).rounding(Rounding::same(12.0))).on_hover_text("File / Folder Transfer").clicked() {
+                                    self.show_file_menu = !self.show_file_menu;
+                                }
+                                if ui.add(egui::Button::new(RichText::new(if self.fit_mode_fill { "⊞ Fit" } else { "⊞ 1:1" }).color(Color32::WHITE)).fill(Color32::from_rgb(30, 41, 59)).rounding(Rounding::same(12.0))).on_hover_text("Toggle Screen Fit / 1:1").clicked() {
+                                    self.fit_mode_fill = !self.fit_mode_fill;
+                                }
+                                let mic_btn = egui::Button::new(
+                                    RichText::new(if self.mic_enabled { "🎙 Mic" } else { "🔇 Muted" })
+                                        .strong()
+                                        .color(if self.mic_enabled { GREEN_OK } else { ACCENT_RED }),
+                                )
+                                .fill(Color32::from_rgb(30, 41, 59))
+                                .rounding(Rounding::same(12.0));
+                                if ui.add(mic_btn).on_hover_text("Toggle Microphone").clicked() {
+                                    self.mic_enabled = !self.mic_enabled;
+                                    if let Some(h) = &self.webrtc_handle {
+                                        h.mic_enabled.store(self.mic_enabled, std::sync::atomic::Ordering::SeqCst);
+                                    }
+                                }
+                                if ui.add(egui::Button::new(RichText::new("💬 Chat").color(Color32::WHITE)).fill(if self.show_chat_panel { Color32::from_rgb(51, 65, 85) } else { Color32::from_rgb(30, 41, 59) }).rounding(Rounding::same(12.0))).on_hover_text("Toggle Session Chat").clicked() {
+                                    self.show_chat_panel = !self.show_chat_panel;
+                                }
+                                if ui.add(egui::Button::new(RichText::new("End").strong().color(Color32::WHITE)).fill(ACCENT_RED).rounding(Rounding::same(12.0))).clicked() {
+                                    if !self.active_session_id.is_empty() {
+                                        let _ = self.signal_tx.send(signaling::SignalCmd::EndSession {
+                                            session_id: self.active_session_id.clone(),
+                                        });
+                                    }
+                                    if let Some(h) = self.webrtc_handle.take() {
+                                        h.stop();
+                                    }
+                                    self.pending_answer = None;
+                                    self.pending_ice.clear();
+                                    self.remote_texture = None;
+                                    self.active_session_id.clear();
+                                    self.last_frame_seq = 0;
+                                    self.rendered_frames = 0;
+                                    self.remote_resolution = "Waiting for remote frame...".to_string();
+                                    self.screen = ViewScreen::Dashboard;
+                                    self.status_text = "Ready for connections".to_string();
+                                }
+                            });
+                        });
+                });
+        } else if false {
             egui::TopBottomPanel::top("session_top")
                 .frame(
                     Frame::none()
@@ -2199,10 +2288,12 @@ impl eframe::App for DeskStreamNativeApp {
                 ViewScreen::ActiveSession => self.render_active_session(ui),
             });
 
-        // Floating circular button + dark control card for Host while sharing screen
+        // Floating draggable circular button + dark control card for Host while sharing screen
         if is_host_session {
             egui::Area::new(egui::Id::new("host_fab"))
-                .anchor(egui::Align2::RIGHT_BOTTOM, [-24.0, -56.0])
+                .movable(true)
+                .default_pos(egui::pos2(980.0, 520.0))
+                .order(egui::Order::Foreground)
                 .show(ctx, |ui| {
                     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(48.0), egui::Sense::click());
                     ui.painter().circle_filled(rect.center(), 24.0, Color32::from_rgb(15, 23, 42));
