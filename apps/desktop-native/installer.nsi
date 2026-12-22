@@ -1,7 +1,7 @@
 !include "MUI2.nsh"
 
 Name "DeskStream Native"
-OutFile "DeskStream-Native-0.8.9-Setup.exe"
+OutFile "DeskStream-Native-0.9.0-Setup.exe"
 !define MUI_ICON "assets\icon.ico"
 !define MUI_UNICON "assets\icon.ico"
 InstallDir "$LOCALAPPDATA\Programs\DeskStream Native"
@@ -21,17 +21,30 @@ RequestExecutionLevel user
 Section "Install"
   SetOutPath "$INSTDIR"
   File "target\release\deskstream-native.exe"
+  File "assets\icon.ico"
   CreateDirectory "$SMPROGRAMS\DeskStream Native"
-  CreateShortCut "$SMPROGRAMS\DeskStream Native\DeskStream Native.lnk" "$INSTDIR\deskstream-native.exe"
-  CreateShortCut "$DESKTOP\DeskStream Native.lnk" "$INSTDIR\deskstream-native.exe"
+  CreateShortCut "$SMPROGRAMS\DeskStream Native\DeskStream Native.lnk" "$INSTDIR\deskstream-native.exe" "" "$INSTDIR\icon.ico" 0
+  CreateShortCut "$DESKTOP\DeskStream Native.lnk" "$INSTDIR\deskstream-native.exe" "" "$INSTDIR\icon.ico" 0
   WriteUninstaller "$INSTDIR\Uninstall.exe"
+
+  ; Register in Windows Settings -> Installed Apps so users can uninstall cleanly
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\DeskStream Native" "DisplayName" "DeskStream Native"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\DeskStream Native" "UninstallString" "$\"$INSTDIR\Uninstall.exe$\""
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\DeskStream Native" "DisplayIcon" "$INSTDIR\icon.ico"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\DeskStream Native" "DisplayVersion" "0.9.0"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\DeskStream Native" "Publisher" "DeskStream"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\DeskStream Native" "InstallLocation" "$INSTDIR"
+  WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\DeskStream Native" "NoModify" 1
+  WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\DeskStream Native" "NoRepair" 1
 SectionEnd
 
 Section "Uninstall"
   Delete "$INSTDIR\deskstream-native.exe"
+  Delete "$INSTDIR\icon.ico"
   Delete "$INSTDIR\Uninstall.exe"
   Delete "$DESKTOP\DeskStream Native.lnk"
   Delete "$SMPROGRAMS\DeskStream Native\DeskStream Native.lnk"
   RMDir "$SMPROGRAMS\DeskStream Native"
   RMDir "$INSTDIR"
+  DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\DeskStream Native"
 SectionEnd

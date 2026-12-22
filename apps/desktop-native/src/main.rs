@@ -338,6 +338,103 @@ impl DeskStreamNativeApp {
         }
     }
 
+    fn render_recent_sessions_page(&mut self, ui: &mut egui::Ui) {
+        card_frame().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new("Recent Sessions").size(20.0).strong().color(TEXT_DARK));
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new("Devices you have connected to from this PC.")
+                    .size(12.5)
+                    .color(TEXT_MUTED),
+            );
+            ui.add_space(16.0);
+            if self.recents.is_empty() {
+                ui.label(
+                    RichText::new("No recent sessions yet. Go to New Session and enter a Remote ID to connect.")
+                        .size(13.5)
+                        .color(TEXT_MUTED),
+                );
+            } else {
+                for item in &self.recents {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(item.name).strong().color(TEXT_DARK));
+                        ui.label(RichText::new(item.ip).color(TEXT_MUTED));
+                        ui.label(RichText::new(item.when).size(12.0).color(TEXT_MUTED));
+                    });
+                    ui.add_space(6.0);
+                }
+            }
+        });
+    }
+
+    fn render_settings_page(&mut self, ui: &mut egui::Ui) {
+        card_frame().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new("Settings").size(20.0).strong().color(TEXT_DARK));
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new("Audio, permissions, and connection preferences.")
+                    .size(12.5)
+                    .color(TEXT_MUTED),
+            );
+            ui.add_space(16.0);
+            ui.label(RichText::new("Default Incoming Permissions").strong().size(14.0).color(TEXT_DARK));
+            ui.add_space(6.0);
+            ui.checkbox(&mut self.perm_view, "Allow remote to View Screen");
+            ui.checkbox(&mut self.perm_control, "Allow remote to Control Input (Mouse & Keyboard)");
+            ui.checkbox(&mut self.perm_file, "Allow File & Folder Transfer");
+            ui.add_space(14.0);
+            ui.label(RichText::new("Audio Defaults").strong().size(14.0).color(TEXT_DARK));
+            ui.add_space(6.0);
+            ui.checkbox(&mut self.mic_enabled, "Enable Microphone by default");
+            let mut spk_on = !self.speaker_muted;
+            if ui.checkbox(&mut spk_on, "Enable Speaker by default").changed() {
+                self.speaker_muted = !spk_on;
+            }
+            ui.add_space(14.0);
+            ui.label(RichText::new("Diagnostics").strong().size(14.0).color(TEXT_DARK));
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Signaling Server:").color(TEXT_MUTED));
+                ui.label(RichText::new("wss://signal.friendssoftwaresolutions.in/ws").strong().color(TEXT_DARK));
+            });
+            ui.add_space(6.0);
+            if ui.button("Open Logs Folder").clicked() {
+                if let Ok(base) = std::env::var("LOCALAPPDATA") {
+                    let path = std::path::PathBuf::from(base).join("Deskstream").join("logs");
+                    let _ = std::fs::create_dir_all(&path);
+                    let _ = std::process::Command::new("explorer").arg(path).spawn();
+                }
+            }
+        });
+    }
+
+    fn render_about_page(&mut self, ui: &mut egui::Ui) {
+        card_frame().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            if let Some(logo) = &self.logo_texture {
+                ui.add(egui::Image::new(logo).fit_to_exact_size(Vec2::new(220.0, 68.0)));
+                ui.add_space(12.0);
+            }
+            ui.label(RichText::new(format!("DeskStream Native v{}", env!("CARGO_PKG_VERSION"))).size(20.0).strong().color(TEXT_DARK));
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new("Fast, lightweight native Rust remote desktop (no WebView2).")
+                    .size(13.5)
+                    .color(TEXT_MUTED),
+            );
+            ui.add_space(14.0);
+            ui.label(RichText::new("• Direct DXGI screen capture + Media Foundation H.264 (1080p, 6 Mbps)").color(TEXT_DARK));
+            ui.label(RichText::new("• Native GPU viewport (egui / OpenGL)").color(TEXT_DARK));
+            ui.label(RichText::new("• Bidirectional WebRTC Opus voice").color(TEXT_DARK));
+            ui.label(RichText::new("• Built-in session chat and file/folder transfer").color(TEXT_DARK));
+            ui.label(RichText::new("• Independent remote mouse & keyboard control").color(TEXT_DARK));
+            ui.add_space(14.0);
+            ui.label(RichText::new(format!("Your Device ID: {}", self.local_id)).color(TEXT_MUTED));
+        });
+    }
+
     fn render_dashboard(&mut self, ui: &mut egui::Ui) {
         // Top two cards side by side
         ui.columns(2, |cols| {
@@ -1325,7 +1422,12 @@ impl eframe::App for DeskStreamNativeApp {
         egui::CentralPanel::default()
             .frame(Frame::none().fill(BG_PAGE).inner_margin(Margin::same(18.0)))
             .show(ctx, |ui| match self.screen {
-                ViewScreen::Dashboard => self.render_dashboard(ui),
+                ViewScreen::Dashboard => match self.tab {
+                    NavTab::NewSession => self.render_dashboard(ui),
+                    NavTab::RecentSessions => self.render_recent_sessions_page(ui),
+                    NavTab::Settings => self.render_settings_page(ui),
+                    NavTab::About => self.render_about_page(ui),
+                },
                 ViewScreen::ActiveSession => self.render_active_session(ui),
             });
 
