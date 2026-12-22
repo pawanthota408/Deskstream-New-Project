@@ -124,8 +124,9 @@ struct DeskStreamNativeApp {
     active_recv_file: Option<(String, String, bool, std::path::PathBuf, std::fs::File, u64)>,
     pending_send_file: Option<(String, std::path::PathBuf, bool)>, // (id, path_or_zip, is_temp_zip)
     file_status: Option<String>,
-    /// Distinct viewer cursor position (normalized 0..1)
+    /// Distinct viewer & host cursor positions (normalized 0..1)
     viewer_cursor_norm: Option<(f64, f64)>,
+    host_cursor_norm: Option<(f64, f64)>,
     last_sent_move_time: f64,
 }
 
@@ -260,6 +261,7 @@ impl Default for DeskStreamNativeApp {
             pending_send_file: None,
             file_status: None,
             viewer_cursor_norm: None,
+            host_cursor_norm: None,
             last_sent_move_time: 0.0,
         }
     }
@@ -1457,73 +1459,78 @@ impl DeskStreamNativeApp {
                         1.0
                     };
                     let draw_size = tex_size * scale;
-                    let mut img_rect = egui::Rect::NOTHING;
-                    ui.centered_and_justified(|ui| {
-                        let resp = ui.add(
-                            egui::Image::new(tex)
-                                .fit_to_exact_size(draw_size)
-                                .sense(egui::Sense::click_and_drag()),
-                        );
-                        img_rect = resp.rect;
-                        // Capture viewer mouse & keyboard input when controlling the host
-                        if self.is_caller && self.mode == ConnectMode::Desktop && img_rect.width() > 1.0 && img_rect.height() > 1.0 {
-                            if let Some(h) = self.webrtc_handle.clone() {
-                                let now = ui.ctx().input(|i| i.time);
-                                if let Some(pos) = ui.ctx().input(|i| i.pointer.hover_pos()) {
-                                    if img_rect.contains(pos) {
+                    let (_, avail_rect) = ui.allocate_space(avail);
+                    let img_rect = egui::Rect::from_center_size(avail_rect.center(), draw_size);
+                    ui.put(
+                        img_rect,
+                        egui::Image::new(tex)
+                            .fit_to_exact_size(draw_size)
+                            .sense(egui::Sense::click_and_drag()),
+                    );
+                    // Capture viewer mouse & keyboard input using the EXACT drawn image rect (zero click offset!)
+                    if self.is_caller && self.mode == ConnectMode::Desktop && img_rect.width() > 1.0 && img_rect.height() > 1.0 {
+                        if let Some(h) = self.webrtc_handle.clone() {
+                            if let Some(pos) = ui.ctx().input(|i| i.pointer.hover_pos()) {
+                                if img_rect.contains(pos) {
+                                    let xn = ((pos.x - img_rect.left()) / img_rect.width()).clamp(0.0, 1.0) as f64;
+                                    let yn = ((pos.y - img_rect.top()) / img_rect.height()).clamp(0.0, 1.0) as f64;
+                                    self.viewer_cursor_norm = Some((xn, yn));
+                                }
+                            }
+                            let events = ui.ctx().input(|i| i.events.clone());
+                            for ev in events {
+                                match ev {
+                                    egui::Event::PointerButton { pos, button, pressed, .. } if img_rect.contains(pos) => {
                                         let xn = ((pos.x - img_rect.left()) / img_rect.width()).clamp(0.0, 1.0) as f64;
                                         let yn = ((pos.y - img_rect.top()) / img_rect.height()).clamp(0.0, 1.0) as f64;
-                                        // Update viewer's independent cursor locally without hijacking the Host OS cursor.
-                                        self.viewer_cursor_norm = Some((xn, yn));
+                                        let btn = match button {
+                                            egui::PointerButton::Primary => platform::input::MouseButton::Left,
+                                            egui::PointerButton::Secondary => platform::input::MouseButton::Right,
+                                            egui::PointerButton::Middle => platform::input::MouseButton::Middle,
+                                            _ => continue,
+                                        };
+                                        let inp = if pressed {
+                                            platform::input::RemoteInputEvent::MouseDown { button: btn, x_norm: xn, y_norm: yn }
+                                        } else {
+                                            platform::input::RemoteInputEvent::MouseUp { button: btn, x_norm: xn, y_norm: yn }
+                                        };
+                                        let hc = Arc::clone(&h);
+                                        self.rt.spawn(async move { hc.send_input(&inp).await; });
                                     }
-                                }
-                                let events = ui.ctx().input(|i| i.events.clone());
-                                for ev in events {
-                                    match ev {
-                                        egui::Event::PointerButton { pos, button, pressed, .. } if img_rect.contains(pos) => {
-                                            let xn = ((pos.x - img_rect.left()) / img_rect.width()).clamp(0.0, 1.0) as f64;
-                                            let yn = ((pos.y - img_rect.top()) / img_rect.height()).clamp(0.0, 1.0) as f64;
-                                            let btn = match button {
-                                                egui::PointerButton::Primary => platform::input::MouseButton::Left,
-                                                egui::PointerButton::Secondary => platform::input::MouseButton::Right,
-                                                egui::PointerButton::Middle => platform::input::MouseButton::Middle,
-                                                _ => continue,
-                                            };
+                                    egui::Event::MouseWheel { delta, .. } => {
+                                        let dy = (delta.y * 4.0) as i32;
+                                        if dy != 0 {
+                                            let hc = Arc::clone(&h);
+                                            self.rt.spawn(async move {
+                                                hc.send_input(&platform::input::RemoteInputEvent::MouseWheel { delta_y: dy }).await;
+                                            });
+                                        }
+                                    }
+                                    egui::Event::Key { key, pressed, .. } if !self.show_chat_panel => {
+                                        if let Some(vk) = egui_key_to_vk(key) {
                                             let inp = if pressed {
-                                                platform::input::RemoteInputEvent::MouseDown { button: btn, x_norm: xn, y_norm: yn }
+                                                platform::input::RemoteInputEvent::KeyDown { vk_code: vk }
                                             } else {
-                                                platform::input::RemoteInputEvent::MouseUp { button: btn, x_norm: xn, y_norm: yn }
+                                                platform::input::RemoteInputEvent::KeyUp { vk_code: vk }
                                             };
                                             let hc = Arc::clone(&h);
                                             self.rt.spawn(async move { hc.send_input(&inp).await; });
                                         }
-                                        egui::Event::MouseWheel { delta, .. } => {
-                                            let dy = (delta.y * 4.0) as i32;
-                                            if dy != 0 {
-                                                let hc = Arc::clone(&h);
-                                                self.rt.spawn(async move {
-                                                    hc.send_input(&platform::input::RemoteInputEvent::MouseWheel { delta_y: dy }).await;
-                                                });
-                                            }
-                                        }
-                                        egui::Event::Key { key, pressed, .. } if !self.show_chat_panel => {
-                                            if let Some(vk) = egui_key_to_vk(key) {
-                                                let inp = if pressed {
-                                                    platform::input::RemoteInputEvent::KeyDown { vk_code: vk }
-                                                } else {
-                                                    platform::input::RemoteInputEvent::KeyUp { vk_code: vk }
-                                                };
-                                                let hc = Arc::clone(&h);
-                                                self.rt.spawn(async move { hc.send_input(&inp).await; });
-                                            }
-                                        }
-                                        _ => {}
                                     }
+                                    _ => {}
                                 }
                             }
                         }
-                    });
-                    // Draw distinct blue viewer cursor overlay (separate from host OS cursor)
+                    }
+                    // Draw live Host OS cursor (red dot with white border)
+                    if let Some((hxn, hyn)) = self.host_cursor_norm {
+                        let hx = img_rect.left() + (hxn as f32) * img_rect.width();
+                        let hy = img_rect.top() + (hyn as f32) * img_rect.height();
+                        let hp = egui::pos2(hx, hy);
+                        ui.painter().circle_filled(hp, 5.5, ACCENT_RED);
+                        ui.painter().circle_stroke(hp, 5.5, Stroke::new(1.5_f32, Color32::WHITE));
+                    }
+                    // Draw distinct blue viewer cursor ring (separate from host OS cursor)
                     if self.is_caller && self.mode == ConnectMode::Desktop && img_rect.width() > 1.0 {
                         if let Some((xn, yn)) = self.viewer_cursor_norm {
                             let cx = img_rect.left() + (xn as f32) * img_rect.width();
@@ -1900,6 +1907,14 @@ impl eframe::App for DeskStreamNativeApp {
                                 } else {
                                     self.file_status = Some(format!("Saved {name} ({} KB)", written / 1024));
                                 }
+                            }
+                        }
+                        Some("cursor.host") => {
+                            if let (Some(x), Some(y)) = (
+                                val.get("x").and_then(|v| v.as_f64()),
+                                val.get("y").and_then(|v| v.as_f64()),
+                            ) {
+                                self.host_cursor_norm = Some((x.clamp(0.0, 1.0), y.clamp(0.0, 1.0)));
                             }
                         }
                         Some("role.swap.request") => {

@@ -256,7 +256,8 @@ fn wire_chat_dc(
                 | Some("file.done")
                 | Some("role.swap.request")
                 | Some("role.swap.accept")
-                | Some("role.swap.reject") => {
+                | Some("role.swap.reject")
+                | Some("cursor.host") => {
                     let _ = chat_tx.send(("__FILE__".to_string(), text.to_string()));
                 }
                 _ => {}
@@ -582,6 +583,46 @@ pub async fn start_host_session(
         .await
         .map_err(|e| format!("set_local_description failed: {e}"))?;
     let _ = signal_tx.send(SignalCmd::SendAnswer { session_id, sdp });
+
+    // Host OS cursor broadcast task (so the Viewer always sees the real Host cursor).
+    let cancel_cur = Arc::clone(&cancel);
+    let dc_cur = Arc::clone(&chat_dc_slot);
+    tokio::spawn(async move {
+        let mut last = (-1i32, -1i32);
+        while !cancel_cur.load(Ordering::Relaxed) {
+            tokio::time::sleep(Duration::from_millis(33)).await;
+            #[cfg(windows)]
+            {
+                let (pt_opt, w, h) = unsafe {
+                    use windows::Win32::Foundation::POINT;
+                    use windows::Win32::UI::WindowsAndMessaging::{
+                        GetCursorPos, GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN,
+                    };
+                    let mut pt = POINT { x: 0, y: 0 };
+                    let ok = GetCursorPos(&mut pt).is_ok();
+                    let w = GetSystemMetrics(SM_CXSCREEN).max(1);
+                    let h = GetSystemMetrics(SM_CYSCREEN).max(1);
+                    (if ok { Some(pt) } else { None }, w, h)
+                };
+                if let Some(pt) = pt_opt {
+                    if (pt.x, pt.y) != last {
+                        last = (pt.x, pt.y);
+                        let xn = (pt.x as f64 / w as f64).clamp(0.0, 1.0);
+                        let yn = (pt.y as f64 / h as f64).clamp(0.0, 1.0);
+                        if let Some(dc) = dc_cur.lock().await.clone() {
+                            let msg = serde_json::json!({
+                                "type": "cursor.host",
+                                "x": xn,
+                                "y": yn,
+                            })
+                            .to_string();
+                            let _ = dc.send_text(msg).await;
+                        }
+                    }
+                }
+            }
+        }
+    });
 
     // Start DXGI -> NV12 -> Media Foundation H.264 -> RTP sender
     let fps = 30u32;
