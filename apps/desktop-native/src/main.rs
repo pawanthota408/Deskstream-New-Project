@@ -472,7 +472,87 @@ impl DeskStreamNativeApp {
             .map(|d| d.as_secs())
             .unwrap_or(0);
         let out_file = dir.join(format!("deskstream_rec_{ts}.mp4"));
+        let wav_file = dir.join(format!("deskstream_rec_{ts}_audio.wav"));
+        let record_mic = self.rec_mic_mode == 1;
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        if record_mic {
+            let stop_a = Arc::clone(&stop);
+            let wav_t = wav_file.clone();
+            std::thread::spawn(move || {
+                use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+                use std::io::Write;
+                let host = cpal::default_host();
+                let Some(device) = host.default_input_device() else { return; };
+                let Ok(cfg) = device.default_input_config() else { return; };
+                let sample_rate = cfg.sample_rate().0;
+                let channels = cfg.channels();
+                let pcm_buf: Arc<std::sync::Mutex<Vec<i16>>> = Arc::new(std::sync::Mutex::new(Vec::new()));
+                let pcm_c = Arc::clone(&pcm_buf);
+                let err_fn = |e| eprintln!("rec audio err: {e}");
+                let stream = match cfg.sample_format() {
+                    cpal::SampleFormat::F32 => device.build_input_stream(
+                        &cfg.into(),
+                        move |data: &[f32], _| {
+                            if let Ok(mut g) = pcm_c.lock() {
+                                for &s in data { g.push((s.clamp(-1.0, 1.0) * 32767.0) as i16); }
+                            }
+                        },
+                        err_fn,
+                        None,
+                    ),
+                    cpal::SampleFormat::I16 => device.build_input_stream(
+                        &cfg.into(),
+                        move |data: &[i16], _| {
+                            if let Ok(mut g) = pcm_c.lock() { g.extend_from_slice(data); }
+                        },
+                        err_fn,
+                        None,
+                    ),
+                    cpal::SampleFormat::U16 => device.build_input_stream(
+                        &cfg.into(),
+                        move |data: &[u16], _| {
+                            if let Ok(mut g) = pcm_c.lock() {
+                                for &s in data { g.push(s as i16 - i16::MIN); }
+                            }
+                        },
+                        err_fn,
+                        None,
+                    ),
+                    _ => return,
+                };
+                if let Ok(s) = stream {
+                    let _ = s.play();
+                    while !stop_a.load(std::sync::atomic::Ordering::Relaxed) {
+                        std::thread::sleep(std::time::Duration::from_millis(20));
+                    }
+                    drop(s);
+                }
+                if let Ok(samples) = pcm_buf.lock() {
+                    if !samples.is_empty() {
+                        if let Ok(mut f) = std::fs::File::create(&wav_t) {
+                            let data_len = (samples.len() * 2) as u32;
+                            let byte_rate = sample_rate * channels as u32 * 2;
+                            let block_align = channels * 2;
+                            let _ = f.write_all(b"RIFF");
+                            let _ = f.write_all(&(36 + data_len).to_le_bytes());
+                            let _ = f.write_all(b"WAVEfmt ");
+                            let _ = f.write_all(&16u32.to_le_bytes());
+                            let _ = f.write_all(&1u16.to_le_bytes()); // PCM
+                            let _ = f.write_all(&channels.to_le_bytes());
+                            let _ = f.write_all(&sample_rate.to_le_bytes());
+                            let _ = f.write_all(&byte_rate.to_le_bytes());
+                            let _ = f.write_all(&block_align.to_le_bytes());
+                            let _ = f.write_all(&16u16.to_le_bytes());
+                            let _ = f.write_all(b"data");
+                            let _ = f.write_all(&data_len.to_le_bytes());
+                            for &s in samples.iter() {
+                                let _ = f.write_all(&s.to_le_bytes());
+                            }
+                        }
+                    }
+                };
+            });
+        }
         let stop_t = Arc::clone(&stop);
         let out_t = out_file.clone();
         std::thread::spawn(move || {
