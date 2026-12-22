@@ -2,6 +2,7 @@
 
 mod core;
 mod file_transfer;
+mod mp4_muxer;
 mod platform;
 mod signaling;
 mod webrtc;
@@ -470,18 +471,15 @@ impl DeskStreamNativeApp {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(0);
-        let out_file = dir.join(format!("deskstream_rec_{ts}.h264"));
+        let out_file = dir.join(format!("deskstream_rec_{ts}.mp4"));
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let stop_t = Arc::clone(&stop);
         let out_t = out_file.clone();
         std::thread::spawn(move || {
-            use std::io::Write;
-            let Ok(mut file) = std::fs::File::create(&out_t) else {
-                return;
-            };
             let fps = 30u32;
             let mut worker = platform::capture::ContinuousCaptureWorker::start(fps);
             let mut encoder: Option<platform::encoder::MfH264Encoder> = None;
+            let mut muxer: Option<mp4_muxer::SimpleMp4Muxer> = None;
             let mut nv12_buf: Vec<u8> = Vec::new();
             let mut frame_idx = 0u64;
             while !stop_t.load(std::sync::atomic::Ordering::Relaxed) {
@@ -490,13 +488,14 @@ impl DeskStreamNativeApp {
                     let h = frame.height as u32;
                     if encoder.is_none() {
                         encoder = platform::encoder::MfH264Encoder::new(w, h, fps, 6_000_000).ok();
+                        muxer = Some(mp4_muxer::SimpleMp4Muxer::new(w as u16, h as u16, fps));
                     }
-                    if let Some(enc) = encoder.as_ref() {
+                    if let (Some(enc), Some(mx)) = (encoder.as_ref(), muxer.as_mut()) {
                         platform::capture::bgra_to_nv12_into(&frame.bgra, w as usize, h as usize, &mut nv12_buf);
                         if let Ok(aus) = enc.encode_nv12(&nv12_buf, frame_idx) {
                             frame_idx += 1;
                             for au in aus {
-                                let _ = file.write_all(&au);
+                                mx.push_annexb(&au);
                             }
                         }
                     }
@@ -505,11 +504,13 @@ impl DeskStreamNativeApp {
                 }
             }
             worker.stop();
-            let _ = file.flush();
+            if let Some(mx) = muxer {
+                let _ = mx.write_to_file(&out_t);
+            }
         });
         self.rec_stop = Some(stop);
         self.rec_path = Some(out_file.clone());
-        self.rec_status = Some(format!("Recording (built-in H.264) to {}", out_file.display()));
+        self.rec_status = Some(format!("Recording MP4 to {}", out_file.display()));
     }
 
     fn render_recent_sessions_page(&mut self, ui: &mut egui::Ui) {
