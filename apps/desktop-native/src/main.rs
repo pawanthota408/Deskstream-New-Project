@@ -17,7 +17,6 @@ use std::sync::Arc;
 enum NavTab {
     NewSession,
     RecentSessions,
-    AddressBook,
     Settings,
     About,
 }
@@ -271,7 +270,6 @@ impl DeskStreamNativeApp {
             let nav_items = [
                 (NavTab::NewSession, "  New Session"),
                 (NavTab::RecentSessions, "  Recent Sessions"),
-                (NavTab::AddressBook, "  Address Book"),
             ];
             for (tab, label) in nav_items {
                 self.nav_button(ui, tab, label);
