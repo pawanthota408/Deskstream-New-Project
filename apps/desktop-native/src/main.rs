@@ -339,34 +339,33 @@ impl DeskStreamNativeApp {
 
             ui.add_space(16.0);
             ui.with_layout(Layout::bottom_up(Align::LEFT), |ui| {
+                let navy = Color32::from_rgb(15, 23, 62);
                 card_frame().inner_margin(Margin::same(12.0)).show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    ui.label(
-                        RichText::new(&self.local_alias)
-                            .strong()
-                            .size(13.0)
-                            .color(TEXT_DARK),
-                    );
-                    ui.add_space(2.0);
-                    ui.label(RichText::new("Alias").size(11.0).color(TEXT_MUTED));
-                    ui.add_space(6.0);
-                    ui.label(
-                        RichText::new(&self.local_id)
-                            .strong()
-                            .size(17.0)
-                            .color(TEXT_DARK),
-                    );
-                    ui.label(RichText::new("Your ID").size(11.0).color(TEXT_MUTED));
-                    ui.add_space(6.0);
-                    ui.label(
-                        RichText::new(format!("● {}", self.status_text))
-                            .size(12.0)
-                            .color(if self.signal_online {
-                                GREEN_OK
-                            } else {
-                                ACCENT_RED
-                            }),
-                    );
+                    ui.vertical_centered(|ui| {
+                        ui.label(RichText::new("Powered by").size(10.5).color(TEXT_MUTED));
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            if let Some(fss) = &self.fss_texture {
+                                ui.add(egui::Image::new(fss).fit_to_exact_size(Vec2::new(40.0, 25.0)));
+                                ui.add_space(2.0);
+                            }
+                            ui.label(RichText::new("FSS").size(20.0).strong().color(navy));
+                        });
+                        ui.add_space(2.0);
+                        ui.label(
+                            RichText::new("Friends Software Solutions")
+                                .size(11.5)
+                                .strong()
+                                .color(navy),
+                        );
+                        ui.label(
+                            RichText::new("Your Friendly IT Partner.")
+                                .size(10.0)
+                                .italics()
+                                .color(TEXT_MUTED),
+                        );
+                    });
                 });
             });
         });
@@ -1349,58 +1348,6 @@ impl DeskStreamNativeApp {
                         );
                     }
                 }
-                ui.add_space(18.0);
-                ui.columns(2, |mcols| {
-                    let desktop_active = self.mode == ConnectMode::Desktop;
-                    let d_btn = egui::Button::new(
-                        RichText::new("Desktop\nFull remote control")
-                            .size(12.5)
-                            .color(if desktop_active { ACCENT_RED } else { TEXT_DARK }),
-                    )
-                    .fill(if desktop_active {
-                        ACCENT_RED_SOFT
-                    } else {
-                        BG_CARD
-                    })
-                    .stroke(Stroke::new(
-                        1.0,
-                        if desktop_active {
-                            Color32::from_rgb(252, 165, 165)
-                        } else {
-                            BORDER_LIGHT
-                        },
-                    ))
-                    .rounding(Rounding::same(8.0))
-                    .min_size(Vec2::new(mcols[0].available_width(), 52.0));
-                    if mcols[0].add(d_btn).clicked() {
-                        self.mode = ConnectMode::Desktop;
-                    }
-
-                    let view_active = self.mode == ConnectMode::ViewOnly;
-                    let v_btn = egui::Button::new(
-                        RichText::new("View Only\nView remote screen")
-                            .size(12.5)
-                            .color(if view_active { ACCENT_RED } else { TEXT_DARK }),
-                    )
-                    .fill(if view_active {
-                        ACCENT_RED_SOFT
-                    } else {
-                        BG_CARD
-                    })
-                    .stroke(Stroke::new(
-                        1.0,
-                        if view_active {
-                            Color32::from_rgb(252, 165, 165)
-                        } else {
-                            BORDER_LIGHT
-                        },
-                    ))
-                    .rounding(Rounding::same(8.0))
-                    .min_size(Vec2::new(mcols[1].available_width(), 52.0));
-                    if mcols[1].add(v_btn).clicked() {
-                        self.mode = ConnectMode::ViewOnly;
-                    }
-                });
             });
         });
 

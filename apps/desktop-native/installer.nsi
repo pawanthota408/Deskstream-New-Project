@@ -1,7 +1,7 @@
 !include "MUI2.nsh"
 
 Name "DeskStream Native"
-OutFile "DeskStream-Native-1.0.0-Setup.exe"
+OutFile "DeskStream-Native-1.0.1-Setup.exe"
 !define MUI_ICON "assets\icon.ico"
 !define MUI_UNICON "assets\icon.ico"
 InstallDir "$LOCALAPPDATA\Programs\DeskStream Native"
@@ -31,7 +31,7 @@ Section "Install"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\DeskStream Native" "DisplayName" "DeskStream Native"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\DeskStream Native" "UninstallString" "$\"$INSTDIR\Uninstall.exe$\""
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\DeskStream Native" "DisplayIcon" "$INSTDIR\icon.ico"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\DeskStream Native" "DisplayVersion" "1.0.0"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\DeskStream Native" "DisplayVersion" "1.0.1"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\DeskStream Native" "Publisher" "DeskStream"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\DeskStream Native" "InstallLocation" "$INSTDIR"
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\DeskStream Native" "NoModify" 1
