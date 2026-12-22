@@ -1506,15 +1506,28 @@ impl DeskStreamNativeApp {
                                             });
                                         }
                                     }
-                                    egui::Event::Key { key, pressed, .. } if !self.show_chat_panel => {
+                                    egui::Event::Key { key, pressed, modifiers, .. } if !self.show_chat_panel => {
                                         if let Some(vk) = egui_key_to_vk(key) {
-                                            let inp = if pressed {
-                                                platform::input::RemoteInputEvent::KeyDown { vk_code: vk }
-                                            } else {
-                                                platform::input::RemoteInputEvent::KeyUp { vk_code: vk }
-                                            };
                                             let hc = Arc::clone(&h);
-                                            self.rt.spawn(async move { hc.send_input(&inp).await; });
+                                            let alt = modifiers.alt;
+                                            let ctrl = modifiers.ctrl;
+                                            let shift = modifiers.shift;
+                                            let cmd = modifiers.command && !ctrl;
+                                            self.rt.spawn(async move {
+                                                if pressed {
+                                                    if alt { hc.send_input(&platform::input::RemoteInputEvent::KeyDown { vk_code: 0x12 }).await; }
+                                                    if ctrl { hc.send_input(&platform::input::RemoteInputEvent::KeyDown { vk_code: 0x11 }).await; }
+                                                    if shift { hc.send_input(&platform::input::RemoteInputEvent::KeyDown { vk_code: 0x10 }).await; }
+                                                    if cmd { hc.send_input(&platform::input::RemoteInputEvent::KeyDown { vk_code: 0x5B }).await; }
+                                                    hc.send_input(&platform::input::RemoteInputEvent::KeyDown { vk_code: vk }).await;
+                                                } else {
+                                                    hc.send_input(&platform::input::RemoteInputEvent::KeyUp { vk_code: vk }).await;
+                                                    if cmd { hc.send_input(&platform::input::RemoteInputEvent::KeyUp { vk_code: 0x5B }).await; }
+                                                    if shift { hc.send_input(&platform::input::RemoteInputEvent::KeyUp { vk_code: 0x10 }).await; }
+                                                    if ctrl { hc.send_input(&platform::input::RemoteInputEvent::KeyUp { vk_code: 0x11 }).await; }
+                                                    if alt { hc.send_input(&platform::input::RemoteInputEvent::KeyUp { vk_code: 0x12 }).await; }
+                                                }
+                                            });
                                         }
                                     }
                                     _ => {}
@@ -2664,6 +2677,10 @@ fn egui_key_to_vk(key: egui::Key) -> Option<u16> {
         Space => 0x20, Enter => 0x0D, Backspace => 0x08, Tab => 0x09, Escape => 0x1B,
         Delete => 0x2E, ArrowLeft => 0x25, ArrowUp => 0x26, ArrowRight => 0x27, ArrowDown => 0x28,
         Home => 0x24, End => 0x23, PageUp => 0x21, PageDown => 0x22,
+        Insert => 0x2D,
+        Minus => 0xBD, Equals => 0xBB, OpenBracket => 0xDB, CloseBracket => 0xDD,
+        Backslash => 0xDC, Semicolon => 0xBA, Quote => 0xDE, Comma => 0xBC,
+        Period => 0xBE, Slash => 0xBF, Backtick => 0xC0,
         F1 => 0x70, F2 => 0x71, F3 => 0x72, F4 => 0x73, F5 => 0x74, F6 => 0x75,
         F7 => 0x76, F8 => 0x77, F9 => 0x78, F10 => 0x79, F11 => 0x7A, F12 => 0x7B,
         _ => return None,
