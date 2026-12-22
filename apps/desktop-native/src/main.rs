@@ -67,6 +67,8 @@ struct DeskStreamNativeApp {
     show_swap_request_modal: bool,
     swap_status_msg: Option<String>,
     host_menu_open: bool,
+    last_viewer_clip: String,
+    last_clip_poll: f64,
     screen: ViewScreen,
     mode: ConnectMode,
     local_id: String,
@@ -211,6 +213,8 @@ impl Default for DeskStreamNativeApp {
             show_swap_request_modal: false,
             swap_status_msg: None,
             host_menu_open: false,
+            last_viewer_clip: String::new(),
+            last_clip_poll: 0.0,
             screen: ViewScreen::Dashboard,
             mode: ConnectMode::Desktop,
             local_id,
@@ -2087,12 +2091,28 @@ impl eframe::App for DeskStreamNativeApp {
             // Anything still held (chat opened, session ended, ...) is released on the Host.
             platform::kbd_hook::release_held();
         }
-        // Keep Host window always-on-top so floating controls & chat stay visible over any app.
-        ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(if is_host_session {
-            egui::WindowLevel::AlwaysOnTop
-        } else {
-            egui::WindowLevel::Normal
-        }));
+        // Sync Viewer clipboard text -> Host every 0.4s so Ctrl+C / Ctrl+V works across PCs.
+        if is_viewer_session && self.webrtc_handle.is_some() {
+            let now = ctx.input(|i| i.time);
+            if now - self.last_clip_poll >= 0.4 {
+                self.last_clip_poll = now;
+                if let Some(text) = platform::clipboard::get_text() {
+                    if !text.is_empty() && text != self.last_viewer_clip {
+                        self.last_viewer_clip = text.clone();
+                        if let Some(h) = self.webrtc_handle.clone() {
+                            self.rt.spawn(async move {
+                                h.send_json(serde_json::json!({
+                                    "type": "clipboard.sync",
+                                    "text": text,
+                                })).await;
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        // Keep Host main window normal; the floating control button below is a real OS topmost overlay.
+        ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(egui::WindowLevel::Normal));
         // Viewer uses full-screen overlay pill toolbar instead of a solid top bar.
         if is_viewer_session {
             egui::Area::new(egui::Id::new("viewer_overlay_toolbar"))
@@ -2366,91 +2386,112 @@ impl eframe::App for DeskStreamNativeApp {
                 ViewScreen::ActiveSession => self.render_active_session(ui),
             });
 
-        // Floating draggable circular button + dark control card for Host while sharing screen
+        // Real OS-level always-on-top floating circular button + control card for Host.
+        // Shows over ALL applications (even when DeskStream is minimized or behind another app).
         if is_host_session {
-            egui::Area::new(egui::Id::new("host_fab"))
-                .movable(true)
-                .default_pos(egui::pos2(980.0, 520.0))
-                .order(egui::Order::Foreground)
-                .show(ctx, |ui| {
-                    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(48.0), egui::Sense::click());
-                    ui.painter().circle_filled(rect.center(), 24.0, Color32::from_rgb(15, 23, 42));
-                    ui.painter().circle_stroke(rect.center(), 24.0, Stroke::new(2.0_f32, ACCENT_RED));
-                    for dy in [-7.0_f32, 0.0, 7.0] {
-                        ui.painter().circle_filled(egui::pos2(rect.center().x, rect.center().y + dy), 2.8, Color32::WHITE);
-                    }
-                    if resp.on_hover_text("Session Controls").clicked() {
-                        self.host_menu_open = !self.host_menu_open;
-                    }
-                });
-            if self.host_menu_open {
-                egui::Window::new("Host Session Controls")
-                    .title_bar(false)
-                    .collapsible(false)
-                    .resizable(false)
-                    .anchor(egui::Align2::RIGHT_BOTTOM, [-82.0, -56.0])
-                    .frame(
-                        Frame::none()
-                            .fill(Color32::from_rgb(15, 23, 42))
-                            .stroke(Stroke::new(1.0_f32, Color32::from_rgb(51, 65, 85)))
-                            .rounding(Rounding::same(12.0))
-                            .inner_margin(Margin::same(16.0)),
-                    )
-                    .show(ctx, |ui| {
-                        ui.set_width(240.0);
-                        ui.horizontal(|ui| {
-                            ui.vertical(|ui| {
-                                ui.label(RichText::new(fmt_id(&self.incoming_caller_id)).strong().size(14.0).color(Color32::WHITE));
-                                ui.label(RichText::new("● Connected · Sharing Screen").size(11.5).color(GREEN_OK));
-                            });
-                            ui.with_layout(Layout::right_to_left(Align::TOP), |ui| {
-                                if ui.small_button("X").clicked() {
-                                    self.host_menu_open = false;
+            let win_size = if self.host_menu_open {
+                [280.0_f32, 340.0]
+            } else {
+                [60.0_f32, 60.0]
+            };
+            let vp_builder = egui::ViewportBuilder::default()
+                .with_title("DeskStream Controls")
+                .with_decorations(false)
+                .with_transparent(true)
+                .with_always_on_top()
+                .with_taskbar(false)
+                .with_resizable(false)
+                .with_inner_size(win_size)
+                .with_position([1080.0, 560.0]);
+            ctx.show_viewport_immediate(
+                egui::ViewportId::from_hash_of("host_floating_overlay"),
+                vp_builder,
+                |vp_ctx, _| {
+                    egui::CentralPanel::default()
+                        .frame(Frame::none().fill(Color32::TRANSPARENT))
+                        .show(vp_ctx, |ui| {
+                            if self.host_menu_open {
+                                Frame::none()
+                                    .fill(Color32::from_rgb(15, 23, 42))
+                                    .stroke(Stroke::new(1.0_f32, Color32::from_rgb(51, 65, 85)))
+                                    .rounding(Rounding::same(12.0))
+                                    .inner_margin(Margin::same(16.0))
+                                    .show(ui, |ui| {
+                                        ui.set_width(240.0);
+                                        let header_resp = ui.horizontal(|ui| {
+                                            ui.vertical(|ui| {
+                                                ui.label(RichText::new(fmt_id(&self.incoming_caller_id)).strong().size(14.0).color(Color32::WHITE));
+                                                ui.label(RichText::new("● Connected · Sharing Screen").size(11.5).color(GREEN_OK));
+                                            });
+                                            ui.with_layout(Layout::right_to_left(Align::TOP), |ui| {
+                                                if ui.small_button("X").clicked() {
+                                                    self.host_menu_open = false;
+                                                }
+                                            });
+                                        }).response;
+                                        if header_resp.interact(egui::Sense::drag()).drag_started() {
+                                            vp_ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                                        }
+                                        ui.add_space(10.0);
+                                        let btn_w = ui.available_width();
+                                        let mic_label = if self.mic_enabled { "Mic On (Mute)" } else { "Mic Off (Unmute)" };
+                                        if ui.add(egui::Button::new(RichText::new(mic_label).color(Color32::WHITE)).fill(Color32::from_rgb(30, 41, 59)).min_size(Vec2::new(btn_w, 34.0))).clicked() {
+                                            self.mic_enabled = !self.mic_enabled;
+                                            if let Some(h) = &self.webrtc_handle {
+                                                h.mic_enabled.store(self.mic_enabled, std::sync::atomic::Ordering::SeqCst);
+                                            }
+                                        }
+                                        ui.add_space(4.0);
+                                        if ui.add(egui::Button::new(RichText::new("Reverse Screen Sharing").color(Color32::WHITE)).fill(Color32::from_rgb(30, 41, 59)).min_size(Vec2::new(btn_w, 34.0))).clicked() {
+                                            if let Some(h) = self.webrtc_handle.clone() {
+                                                self.rt.spawn(async move {
+                                                    h.send_json(serde_json::json!({ "type": "role.swap.request" })).await;
+                                                });
+                                            }
+                                        }
+                                        ui.add_space(4.0);
+                                        if ui.add(egui::Button::new(RichText::new("File Sharing").color(Color32::WHITE)).fill(Color32::from_rgb(30, 41, 59)).min_size(Vec2::new(btn_w, 34.0))).clicked() {
+                                            self.show_file_menu = !self.show_file_menu;
+                                            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                                        }
+                                        ui.add_space(4.0);
+                                        if ui.add(egui::Button::new(RichText::new("Chat").color(Color32::WHITE)).fill(Color32::from_rgb(30, 41, 59)).min_size(Vec2::new(btn_w, 34.0))).clicked() {
+                                            self.show_chat_panel = !self.show_chat_panel;
+                                            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                                        }
+                                        ui.add_space(10.0);
+                                        if ui.add(egui::Button::new(RichText::new("Disconnect").strong().color(Color32::WHITE)).fill(ACCENT_RED).min_size(Vec2::new(btn_w, 36.0))).clicked() {
+                                            if !self.active_session_id.is_empty() {
+                                                let _ = self.signal_tx.send(signaling::SignalCmd::EndSession {
+                                                    session_id: self.active_session_id.clone(),
+                                                });
+                                            }
+                                            if let Some(h) = self.webrtc_handle.take() {
+                                                h.stop();
+                                            }
+                                            self.host_menu_open = false;
+                                            self.remote_texture = None;
+                                            self.active_session_id.clear();
+                                            self.screen = ViewScreen::Dashboard;
+                                        }
+                                    });
+                            } else {
+                                let (rect, resp) = ui.allocate_exact_size(Vec2::splat(52.0), egui::Sense::click_and_drag());
+                                ui.painter().circle_filled(rect.center(), 24.0, Color32::from_rgb(15, 23, 42));
+                                ui.painter().circle_stroke(rect.center(), 24.0, Stroke::new(2.0_f32, ACCENT_RED));
+                                for dy in [-7.0_f32, 0.0, 7.0] {
+                                    ui.painter().circle_filled(egui::pos2(rect.center().x, rect.center().y + dy), 2.8, Color32::WHITE);
                                 }
-                            });
+                                if resp.drag_started() {
+                                    vp_ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                                }
+                                if resp.on_hover_text("Session Controls (drag to move)").clicked() {
+                                    self.host_menu_open = true;
+                                }
+                            }
                         });
-                        ui.add_space(10.0);
-                        let btn_w = ui.available_width();
-                        let mic_label = if self.mic_enabled { "Mic On (Mute)" } else { "Mic Off (Unmute)" };
-                        if ui.add(egui::Button::new(RichText::new(mic_label).color(Color32::WHITE)).fill(Color32::from_rgb(30, 41, 59)).min_size(Vec2::new(btn_w, 34.0))).clicked() {
-                            self.mic_enabled = !self.mic_enabled;
-                            if let Some(h) = &self.webrtc_handle {
-                                h.mic_enabled.store(self.mic_enabled, std::sync::atomic::Ordering::SeqCst);
-                            }
-                        }
-                        ui.add_space(4.0);
-                        if ui.add(egui::Button::new(RichText::new("Reverse Screen Sharing").color(Color32::WHITE)).fill(Color32::from_rgb(30, 41, 59)).min_size(Vec2::new(btn_w, 34.0))).clicked() {
-                            if let Some(h) = self.webrtc_handle.clone() {
-                                self.rt.spawn(async move {
-                                    h.send_json(serde_json::json!({ "type": "role.swap.request" })).await;
-                                });
-                            }
-                        }
-                        ui.add_space(4.0);
-                        if ui.add(egui::Button::new(RichText::new("File Sharing").color(Color32::WHITE)).fill(Color32::from_rgb(30, 41, 59)).min_size(Vec2::new(btn_w, 34.0))).clicked() {
-                            self.show_file_menu = !self.show_file_menu;
-                        }
-                        ui.add_space(4.0);
-                        if ui.add(egui::Button::new(RichText::new("Chat").color(Color32::WHITE)).fill(Color32::from_rgb(30, 41, 59)).min_size(Vec2::new(btn_w, 34.0))).clicked() {
-                            self.show_chat_panel = !self.show_chat_panel;
-                        }
-                        ui.add_space(10.0);
-                        if ui.add(egui::Button::new(RichText::new("Disconnect").strong().color(Color32::WHITE)).fill(ACCENT_RED).min_size(Vec2::new(btn_w, 36.0))).clicked() {
-                            if !self.active_session_id.is_empty() {
-                                let _ = self.signal_tx.send(signaling::SignalCmd::EndSession {
-                                    session_id: self.active_session_id.clone(),
-                                });
-                            }
-                            if let Some(h) = self.webrtc_handle.take() {
-                                h.stop();
-                            }
-                            self.host_menu_open = false;
-                            self.remote_texture = None;
-                            self.active_session_id.clear();
-                            self.screen = ViewScreen::Dashboard;
-                        }
-                    });
-            }
+                },
+            );
         }
 
         if self.screen == ViewScreen::ActiveSession && self.show_chat_panel {

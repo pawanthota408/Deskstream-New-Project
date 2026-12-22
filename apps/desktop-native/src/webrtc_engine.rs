@@ -281,6 +281,11 @@ fn wire_chat_dc(
                         }
                     }
                 }
+                Some("clipboard.sync") => {
+                    if let Some(clip_text) = val.get("text").and_then(|v| v.as_str()) {
+                        let _ = crate::platform::clipboard::set_text(clip_text);
+                    }
+                }
                 Some("file.offer")
                 | Some("file.accept")
                 | Some("file.reject")
