@@ -1506,7 +1506,7 @@ impl DeskStreamNativeApp {
                                             });
                                         }
                                     }
-                                    egui::Event::Key { key, pressed, modifiers, .. } if !self.show_chat_panel => {
+                                    egui::Event::Key { key, pressed, repeat: false, modifiers, .. } if !self.show_chat_panel => {
                                         if let Some(vk) = egui_key_to_vk(key) {
                                             let hc = Arc::clone(&h);
                                             let alt = modifiers.alt;

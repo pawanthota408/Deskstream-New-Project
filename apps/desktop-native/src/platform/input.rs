@@ -195,30 +195,46 @@ impl RemoteInputController {
                     },
                 },
             },
-            RemoteInputEvent::KeyDown { vk_code } => INPUT {
-                r#type: INPUT_KEYBOARD,
-                Anonymous: INPUT_0 {
-                    ki: KEYBDINPUT {
-                        wVk: VIRTUAL_KEY(*vk_code),
-                        wScan: 0,
-                        dwFlags: Default::default(),
-                        time: 0,
-                        dwExtraInfo: 0,
+            RemoteInputEvent::KeyDown { vk_code } => {
+                let scan = unsafe {
+                    windows::Win32::UI::Input::KeyboardAndMouse::MapVirtualKeyW(
+                        *vk_code as u32,
+                        windows::Win32::UI::Input::KeyboardAndMouse::MAPVK_VK_TO_VSC,
+                    ) as u16
+                };
+                INPUT {
+                    r#type: INPUT_KEYBOARD,
+                    Anonymous: INPUT_0 {
+                        ki: KEYBDINPUT {
+                            wVk: VIRTUAL_KEY(*vk_code),
+                            wScan: scan,
+                            dwFlags: Default::default(),
+                            time: 0,
+                            dwExtraInfo: 0,
+                        },
                     },
-                },
-            },
-            RemoteInputEvent::KeyUp { vk_code } => INPUT {
-                r#type: INPUT_KEYBOARD,
-                Anonymous: INPUT_0 {
-                    ki: KEYBDINPUT {
-                        wVk: VIRTUAL_KEY(*vk_code),
-                        wScan: 0,
-                        dwFlags: KEYEVENTF_KEYUP,
-                        time: 0,
-                        dwExtraInfo: 0,
+                }
+            }
+            RemoteInputEvent::KeyUp { vk_code } => {
+                let scan = unsafe {
+                    windows::Win32::UI::Input::KeyboardAndMouse::MapVirtualKeyW(
+                        *vk_code as u32,
+                        windows::Win32::UI::Input::KeyboardAndMouse::MAPVK_VK_TO_VSC,
+                    ) as u16
+                };
+                INPUT {
+                    r#type: INPUT_KEYBOARD,
+                    Anonymous: INPUT_0 {
+                        ki: KEYBDINPUT {
+                            wVk: VIRTUAL_KEY(*vk_code),
+                            wScan: scan,
+                            dwFlags: KEYEVENTF_KEYUP,
+                            time: 0,
+                            dwExtraInfo: 0,
+                        },
                     },
-                },
-            },
+                }
+            }
         };
 
         let sent = unsafe { SendInput(&[input], std::mem::size_of::<INPUT>() as i32) };
