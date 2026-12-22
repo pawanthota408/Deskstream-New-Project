@@ -92,6 +92,68 @@ fn post_register(device_id: &str, device_name: &str, mac: &str) {
     }
 }
 
+/// Calls Hostinger's native_auth.php to sign up or sign in AND link this device's system_id
+/// to the user so Device Owner & Owner Email update immediately in the Admin Portal.
+/// Returns Ok((email, plan_name)) or Err(error_message).
+pub fn auth_request(
+    mode: &str,
+    name: &str,
+    email: &str,
+    password: &str,
+    device_id: &str,
+) -> Result<(String, String), String> {
+    let clean_id: String = device_id.chars().filter(|c| c.is_ascii_digit()).collect();
+    let payload = serde_json::json!({
+        "mode": mode,
+        "name": name,
+        "email": email,
+        "password": password,
+        "device_id": clean_id,
+    })
+    .to_string();
+
+    let mut cmd = Command::new("curl.exe");
+    cmd.args([
+        "-s",
+        "-m",
+        "12",
+        "-X",
+        "POST",
+        "-H",
+        "Content-Type: application/json",
+        "-d",
+        &payload,
+        "https://friendssoftwaresolutions.in/DeskStream/api/auth/native_auth.php",
+    ]);
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    let out = cmd.output().map_err(|e| format!("Network error: {e}"))?;
+    let body = String::from_utf8_lossy(&out.stdout);
+    let val: serde_json::Value = serde_json::from_str(&body)
+        .map_err(|_| format!("Invalid server response: {}", body.chars().take(120).collect::<String>()))?;
+    if val.get("success").and_then(|v| v.as_bool()) == Some(true) {
+        let user_email = val
+            .get("user")
+            .and_then(|u| u.get("email"))
+            .and_then(|v| v.as_str())
+            .unwrap_or(email)
+            .to_string();
+        let plan_name = val
+            .get("plan_name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Free Plan")
+            .to_string();
+        Ok((user_email, plan_name))
+    } else {
+        let msg = val
+            .get("message")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Authentication failed.")
+            .to_string();
+        Err(msg)
+    }
+}
+
 /// Spawns a daemon thread that registers immediately and refreshes online status every 60s.
 pub fn spawn_device_sync(device_id: String, device_name: String) {
     let _ = std::thread::Builder::new()

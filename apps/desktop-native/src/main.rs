@@ -918,11 +918,18 @@ impl DeskStreamNativeApp {
                                     if name.is_empty() || !email.contains('@') || pass.len() < 6 {
                                         self.account_auth_msg = Some(("Enter name, valid email, and password (6+ chars).".to_string(), true));
                                     } else {
-                                        self.account_signed_in_email = Some(email);
-                                        self.account_password_input.clear();
-                                        self.account_auth_msg = None;
-                                        self.account_signup_mode = false;
-                                        self.save_settings_to_disk();
+                                        match core::device_sync::auth_request("signup", &name, &email, &pass, &self.local_id) {
+                                            Ok((user_email, plan)) => {
+                                                self.account_signed_in_email = Some(user_email);
+                                                self.account_password_input.clear();
+                                                self.account_auth_msg = Some((format!("Account created · Plan: {plan}"), false));
+                                                self.account_signup_mode = false;
+                                                self.save_settings_to_disk();
+                                            }
+                                            Err(err) => {
+                                                self.account_auth_msg = Some((err, true));
+                                            }
+                                        }
                                     }
                                 }
                             } else {
@@ -934,11 +941,19 @@ impl DeskStreamNativeApp {
                                 ui.add_space(8.0);
                                 if ui.add(egui::Button::new(RichText::new("Sign In").strong().color(Color32::WHITE)).fill(navy).rounding(Rounding::same(6.0)).min_size(Vec2::new(110.0, 32.0))).clicked() {
                                     let email = self.account_email_input.trim().to_string();
-                                    if email.contains('@') && !self.account_password_input.is_empty() {
-                                        self.account_signed_in_email = Some(email);
-                                        self.account_password_input.clear();
-                                        self.account_auth_msg = None;
-                                        self.save_settings_to_disk();
+                                    let pass = self.account_password_input.clone();
+                                    if email.contains('@') && !pass.is_empty() {
+                                        match core::device_sync::auth_request("login", "", &email, &pass, &self.local_id) {
+                                            Ok((user_email, plan)) => {
+                                                self.account_signed_in_email = Some(user_email);
+                                                self.account_password_input.clear();
+                                                self.account_auth_msg = Some((format!("Signed in · Plan: {plan}"), false));
+                                                self.save_settings_to_disk();
+                                            }
+                                            Err(err) => {
+                                                self.account_auth_msg = Some((err, true));
+                                            }
+                                        }
                                     } else {
                                         self.account_auth_msg = Some(("Enter a valid email and password.".to_string(), true));
                                     }
