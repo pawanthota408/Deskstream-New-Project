@@ -60,7 +60,8 @@ struct DeskStreamNativeApp {
     rec_custom_path: String,
     rec_audio_mode: usize, // 0 = disabled, 1 = default
     rec_mic_mode: usize,   // 0 = disabled, 1 = default
-    rec_child: Option<std::process::Child>,
+    rec_stop: Option<Arc<std::sync::atomic::AtomicBool>>,
+    rec_path: Option<std::path::PathBuf>,
     rec_status: Option<String>,
     screen: ViewScreen,
     mode: ConnectMode,
@@ -198,7 +199,8 @@ impl Default for DeskStreamNativeApp {
             rec_custom_path: String::new(),
             rec_audio_mode: 1,
             rec_mic_mode: 1,
-            rec_child: None,
+            rec_stop: None,
+            rec_path: None,
             rec_status: None,
             screen: ViewScreen::Dashboard,
             mode: ConnectMode::Desktop,
@@ -448,10 +450,14 @@ impl DeskStreamNativeApp {
     }
 
     fn toggle_screen_recording(&mut self) {
-        if let Some(mut child) = self.rec_child.take() {
-            let _ = child.kill();
-            let _ = child.wait();
-            self.rec_status = Some("Recording stopped and saved.".to_string());
+        if let Some(stop) = self.rec_stop.take() {
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            let msg = if let Some(p) = self.rec_path.take() {
+                format!("Recording stopped and saved to {}", p.display())
+            } else {
+                "Recording stopped and saved.".to_string()
+            };
+            self.rec_status = Some(msg);
             return;
         }
         if !self.rec_enabled {
@@ -464,37 +470,46 @@ impl DeskStreamNativeApp {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(0);
-        let out_file = dir.join(format!("deskstream_rec_{ts}.mp4"));
-        match std::process::Command::new("ffmpeg")
-            .args([
-                "-y",
-                "-f",
-                "gdigrab",
-                "-framerate",
-                "30",
-                "-i",
-                "desktop",
-                "-c:v",
-                "libx264",
-                "-preset",
-                "ultrafast",
-                "-pix_fmt",
-                "yuv420p",
-                out_file.to_string_lossy().as_ref(),
-            ])
-            .spawn()
-        {
-            Ok(child) => {
-                self.rec_child = Some(child);
-                self.rec_status = Some(format!("Recording to {}", out_file.display()));
+        let out_file = dir.join(format!("deskstream_rec_{ts}.h264"));
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop_t = Arc::clone(&stop);
+        let out_t = out_file.clone();
+        std::thread::spawn(move || {
+            use std::io::Write;
+            let Ok(mut file) = std::fs::File::create(&out_t) else {
+                return;
+            };
+            let fps = 30u32;
+            let mut worker = platform::capture::ContinuousCaptureWorker::start(fps);
+            let mut encoder: Option<platform::encoder::MfH264Encoder> = None;
+            let mut nv12_buf: Vec<u8> = Vec::new();
+            let mut frame_idx = 0u64;
+            while !stop_t.load(std::sync::atomic::Ordering::Relaxed) {
+                if let Some(frame) = worker.pop_frame() {
+                    let w = frame.width as u32;
+                    let h = frame.height as u32;
+                    if encoder.is_none() {
+                        encoder = platform::encoder::MfH264Encoder::new(w, h, fps, 6_000_000).ok();
+                    }
+                    if let Some(enc) = encoder.as_ref() {
+                        platform::capture::bgra_to_nv12_into(&frame.bgra, w as usize, h as usize, &mut nv12_buf);
+                        if let Ok(aus) = enc.encode_nv12(&nv12_buf, frame_idx) {
+                            frame_idx += 1;
+                            for au in aus {
+                                let _ = file.write_all(&au);
+                            }
+                        }
+                    }
+                } else {
+                    std::thread::sleep(std::time::Duration::from_millis(8));
+                }
             }
-            Err(_) => {
-                self.rec_status = Some(
-                    "ffmpeg not found in PATH. Install ffmpeg to record desktop video to MP4."
-                        .to_string(),
-                );
-            }
-        }
+            worker.stop();
+            let _ = file.flush();
+        });
+        self.rec_stop = Some(stop);
+        self.rec_path = Some(out_file.clone());
+        self.rec_status = Some(format!("Recording (built-in H.264) to {}", out_file.display()));
     }
 
     fn render_recent_sessions_page(&mut self, ui: &mut egui::Ui) {
@@ -773,7 +788,7 @@ impl DeskStreamNativeApp {
                             ui.radio_value(&mut self.rec_mic_mode, 1, "Default audio device");
                         });
                         ui.add_space(12.0);
-                        let is_rec = self.rec_child.is_some();
+                        let is_rec = self.rec_stop.is_some();
                         if ui.add(
                             egui::Button::new(
                                 RichText::new(if is_rec { "Stop Recording" } else { "Start Recording" })
@@ -1978,7 +1993,7 @@ impl eframe::App for DeskStreamNativeApp {
                             }
                             let _ = ui.button("Settings");
                             if ui
-                                .button(if self.rec_child.is_some() {
+                                .button(if self.rec_stop.is_some() {
                                     "Stop Rec"
                                 } else {
                                     "Record"
