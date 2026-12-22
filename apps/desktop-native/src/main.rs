@@ -67,6 +67,7 @@ struct DeskStreamNativeApp {
     show_swap_request_modal: bool,
     swap_status_msg: Option<String>,
     host_menu_open: bool,
+    kbd_hook_rx: std::sync::mpsc::Receiver<(bool, u16, bool)>,
     screen: ViewScreen,
     mode: ConnectMode,
     local_id: String,
@@ -210,6 +211,7 @@ impl Default for DeskStreamNativeApp {
             show_swap_request_modal: false,
             swap_status_msg: None,
             host_menu_open: false,
+            kbd_hook_rx: platform::kbd_hook::start_hook(),
             screen: ViewScreen::Dashboard,
             mode: ConnectMode::Desktop,
             local_id,
@@ -2038,6 +2040,25 @@ impl eframe::App for DeskStreamNativeApp {
 
         let is_viewer_session = self.screen == ViewScreen::ActiveSession && self.is_caller;
         let is_host_session = self.screen == ViewScreen::ActiveSession && !self.is_caller;
+        let win_focused = ctx.input(|i| i.focused);
+        platform::kbd_hook::set_active(is_viewer_session && win_focused && !self.show_chat_panel);
+        while let Ok((is_down, vk, alt_down)) = self.kbd_hook_rx.try_recv() {
+            if let Some(h) = self.webrtc_handle.clone() {
+                self.rt.spawn(async move {
+                    if is_down {
+                        if alt_down && vk == 0x09 {
+                            h.send_input(&platform::input::RemoteInputEvent::KeyDown { vk_code: 0x12 }).await;
+                        }
+                        h.send_input(&platform::input::RemoteInputEvent::KeyDown { vk_code: vk }).await;
+                    } else {
+                        h.send_input(&platform::input::RemoteInputEvent::KeyUp { vk_code: vk }).await;
+                        if alt_down && vk == 0x09 {
+                            h.send_input(&platform::input::RemoteInputEvent::KeyUp { vk_code: 0x12 }).await;
+                        }
+                    }
+                });
+            }
+        }
         // Keep Host window always-on-top so floating controls & chat stay visible over any app.
         ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(if is_host_session {
             egui::WindowLevel::AlwaysOnTop
