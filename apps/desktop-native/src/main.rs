@@ -189,6 +189,7 @@ impl Default for DeskStreamNativeApp {
         let (webrtc_init_tx, webrtc_init_rx) = std::sync::mpsc::channel();
         let (chat_in_tx, chat_in_rx) = std::sync::mpsc::channel();
         platform::kbd_hook::start_hook();
+        core::device_sync::spawn_device_sync(local_id.clone(), local_alias.clone());
         Self {
             tab: NavTab::NewSession,
             settings_tab: 0,
