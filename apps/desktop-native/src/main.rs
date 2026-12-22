@@ -64,6 +64,8 @@ struct DeskStreamNativeApp {
     rec_stop: Option<Arc<std::sync::atomic::AtomicBool>>,
     rec_path: Option<std::path::PathBuf>,
     rec_status: Option<String>,
+    show_swap_request_modal: bool,
+    swap_status_msg: Option<String>,
     screen: ViewScreen,
     mode: ConnectMode,
     local_id: String,
@@ -203,6 +205,8 @@ impl Default for DeskStreamNativeApp {
             rec_stop: None,
             rec_path: None,
             rec_status: None,
+            show_swap_request_modal: false,
+            swap_status_msg: None,
             screen: ViewScreen::Dashboard,
             mode: ConnectMode::Desktop,
             local_id,
@@ -1892,8 +1896,15 @@ impl eframe::App for DeskStreamNativeApp {
                                 }
                             }
                         }
-                        Some("role.swap") => {
-                            // Remote peer requested reverse screen sharing: swap roles and re-negotiate.
+                        Some("role.swap.request") => {
+                            self.show_swap_request_modal = true;
+                        }
+                        Some("role.swap.reject") => {
+                            self.swap_status_msg = Some("Swap screen request declined.".to_string());
+                        }
+                        Some("role.swap.accept") => {
+                            self.swap_status_msg = None;
+                            // Opposite peer accepted: swap roles and re-negotiate.
                             self.is_caller = !self.is_caller;
                             self.remote_texture = None;
                             self.last_frame_seq = 0;
@@ -2055,31 +2066,10 @@ impl eframe::App for DeskStreamNativeApp {
                             let _ = ui.button("Settings");
                             if ui.button("Swap Screen").clicked() {
                                 if let Some(h) = self.webrtc_handle.clone() {
+                                    self.swap_status_msg = Some("Waiting for remote peer to accept swap...".to_string());
                                     self.rt.spawn(async move {
-                                        h.send_json(serde_json::json!({ "type": "role.swap" })).await;
+                                        h.send_json(serde_json::json!({ "type": "role.swap.request" })).await;
                                     });
-                                }
-                                self.is_caller = !self.is_caller;
-                                self.remote_texture = None;
-                                self.last_frame_seq = 0;
-                                self.rendered_frames = 0;
-                                self.pending_answer = None;
-                                self.pending_ice.clear();
-                                if self.is_caller {
-                                    self.remote_resolution = "Starting WebRTC viewer (swapped)...".to_string();
-                                    let sid = self.active_session_id.clone();
-                                    let sig_tx = self.signal_tx.clone();
-                                    let store = Arc::clone(&self.frame_store);
-                                    let chat_tx = self.chat_in_tx.clone();
-                                    let init_tx = self.webrtc_init_tx.clone();
-                                    self.rt.spawn(async move {
-                                        let res = webrtc_engine::start_viewer_session(sid, sig_tx, store, chat_tx)
-                                            .await
-                                            .map(Arc::new);
-                                        let _ = init_tx.send(res);
-                                    });
-                                } else {
-                                    self.remote_resolution = "Waiting for viewer offer (swapped)...".to_string();
                                 }
                             }
                             if ui
@@ -2413,6 +2403,57 @@ impl eframe::App for DeskStreamNativeApp {
 
         if self.show_incoming_modal {
             self.render_incoming_modal(ctx);
+        }
+        if self.show_swap_request_modal {
+            egui::Window::new("Swap Screen Request")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                .show(ctx, |ui| {
+                    ui.label(RichText::new("The remote peer wants to swap screen sharing roles.").strong());
+                    ui.label(RichText::new("Allow reversing who shares the screen?").size(12.0).color(TEXT_MUTED));
+                    ui.add_space(10.0);
+                    ui.horizontal(|ui| {
+                        if ui.button("Deny").clicked() {
+                            self.show_swap_request_modal = false;
+                            if let Some(h) = self.webrtc_handle.clone() {
+                                self.rt.spawn(async move {
+                                    h.send_json(serde_json::json!({ "type": "role.swap.reject" })).await;
+                                });
+                            }
+                        }
+                        if ui.add(egui::Button::new(RichText::new("Accept Swap").strong().color(Color32::WHITE)).fill(GREEN_OK)).clicked() {
+                            self.show_swap_request_modal = false;
+                            if let Some(h) = self.webrtc_handle.clone() {
+                                self.rt.spawn(async move {
+                                    h.send_json(serde_json::json!({ "type": "role.swap.accept" })).await;
+                                });
+                            }
+                            self.is_caller = !self.is_caller;
+                            self.remote_texture = None;
+                            self.last_frame_seq = 0;
+                            self.rendered_frames = 0;
+                            self.pending_answer = None;
+                            self.pending_ice.clear();
+                            if self.is_caller {
+                                self.remote_resolution = "Starting WebRTC viewer (swapped)...".to_string();
+                                let sid = self.active_session_id.clone();
+                                let sig_tx = self.signal_tx.clone();
+                                let store = Arc::clone(&self.frame_store);
+                                let chat_tx = self.chat_in_tx.clone();
+                                let init_tx = self.webrtc_init_tx.clone();
+                                self.rt.spawn(async move {
+                                    let res = webrtc_engine::start_viewer_session(sid, sig_tx, store, chat_tx)
+                                        .await
+                                        .map(Arc::new);
+                                    let _ = init_tx.send(res);
+                                });
+                            } else {
+                                self.remote_resolution = "Waiting for viewer offer (swapped)...".to_string();
+                            }
+                        }
+                    });
+                });
         }
     }
 }

@@ -254,7 +254,9 @@ fn wire_chat_dc(
                 | Some("file.reject")
                 | Some("file.chunk")
                 | Some("file.done")
-                | Some("role.swap") => {
+                | Some("role.swap.request")
+                | Some("role.swap.accept")
+                | Some("role.swap.reject") => {
                     let _ = chat_tx.send(("__FILE__".to_string(), text.to_string()));
                 }
                 _ => {}
@@ -583,7 +585,7 @@ pub async fn start_host_session(
 
     // Start DXGI -> NV12 -> Media Foundation H.264 -> RTP sender
     let fps = 30u32;
-    let bitrate_bps = 6_000_000u32;
+    let bitrate_bps = 8_000_000u32;
     let frame_dur = Duration::from_millis((1000 / fps) as u64);
     let (rtp_tx, mut rtp_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(2);
     let cancel_rtp = Arc::clone(&cancel);
@@ -618,7 +620,7 @@ pub async fn start_host_session(
             // On a static screen DXGI delivers no frames; if a keyframe was requested,
             // re-encode the last frame as an IDR instead of waiting for the screen to change.
             if popped.is_none() && !(force_idr_cap.load(Ordering::Relaxed) && have_nv12) {
-                std::thread::sleep(Duration::from_millis(4));
+                std::thread::sleep(Duration::from_millis(1));
                 continue;
             }
             if let Some(frame) = popped {
