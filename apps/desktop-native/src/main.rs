@@ -2064,7 +2064,23 @@ impl eframe::App for DeskStreamNativeApp {
                                 self.status_text = "Ready for connections".to_string();
                             }
                             let _ = ui.button("Settings");
-                            if ui.button("Swap Screen").clicked() {
+                            let is_rec = self.rec_stop.is_some();
+                            let rec_btn = egui::Button::new(
+                                RichText::new(if is_rec { "■ Stop" } else { "● Rec" })
+                                    .strong()
+                                    .color(if is_rec { Color32::WHITE } else { ACCENT_RED }),
+                            )
+                            .fill(if is_rec { ACCENT_RED } else { ACCENT_RED_SOFT })
+                            .stroke(Stroke::new(1.0_f32, Color32::from_rgb(252, 165, 165)))
+                            .rounding(Rounding::same(6.0));
+                            if ui.add(rec_btn).on_hover_text("Start / Stop Screen Recording").clicked() {
+                                self.toggle_screen_recording();
+                            }
+                            let swap_btn = egui::Button::new(RichText::new("⇄ Swap").color(TEXT_DARK))
+                                .fill(BG_CARD)
+                                .stroke(Stroke::new(1.0_f32, BORDER_LIGHT))
+                                .rounding(Rounding::same(6.0));
+                            if ui.add(swap_btn).on_hover_text("Request Swap Screen").clicked() {
                                 if let Some(h) = self.webrtc_handle.clone() {
                                     self.swap_status_msg = Some("Waiting for remote peer to accept swap...".to_string());
                                     self.rt.spawn(async move {
@@ -2072,69 +2088,42 @@ impl eframe::App for DeskStreamNativeApp {
                                     });
                                 }
                             }
-                            if ui
-                                .button(if self.rec_stop.is_some() {
-                                    "Stop Rec"
-                                } else {
-                                    "Record"
-                                })
-                                .clicked()
-                            {
-                                self.toggle_screen_recording();
-                            }
-                            if ui.button("File Transfer").clicked() {
+                            let ft_btn = egui::Button::new(RichText::new("📁 Files").color(TEXT_DARK))
+                                .fill(BG_CARD)
+                                .stroke(Stroke::new(1.0_f32, BORDER_LIGHT))
+                                .rounding(Rounding::same(6.0));
+                            if ui.add(ft_btn).on_hover_text("File / Folder Transfer").clicked() {
                                 self.show_file_menu = !self.show_file_menu;
                             }
-                            if ui
-                                .button(if self.fit_mode_fill {
-                                    "Screen Fit: ON"
-                                } else {
-                                    "Screen Fit: 1:1"
-                                })
-                                .clicked()
-                            {
+                            let fit_btn = egui::Button::new(RichText::new(if self.fit_mode_fill { "⊞ Fit" } else { "⊞ 1:1" }).color(TEXT_DARK))
+                                .fill(BG_CARD)
+                                .stroke(Stroke::new(1.0_f32, BORDER_LIGHT))
+                                .rounding(Rounding::same(6.0));
+                            if ui.add(fit_btn).on_hover_text("Toggle Screen Fit / 1:1").clicked() {
                                 self.fit_mode_fill = !self.fit_mode_fill;
                             }
-                            if ui
-                                .button(if self.speaker_muted {
-                                    "Speaker: OFF"
-                                } else {
-                                    "Speaker: ON"
-                                })
-                                .clicked()
-                            {
-                                self.speaker_muted = !self.speaker_muted;
-                                if let Some(h) = &self.webrtc_handle {
-                                    h.speaker_muted.store(
-                                        self.speaker_muted,
-                                        std::sync::atomic::Ordering::Relaxed,
-                                    );
-                                }
-                            }
-                            if ui
-                                .button(if self.mic_enabled {
-                                    "Mic: ON"
-                                } else {
-                                    "Mic: OFF"
-                                })
-                                .clicked()
-                            {
+                            let mic_btn = egui::Button::new(
+                                RichText::new(if self.mic_enabled { "🎙 Mic" } else { "🔇 Muted" })
+                                    .strong()
+                                    .color(if self.mic_enabled { GREEN_OK } else { ACCENT_RED }),
+                            )
+                            .fill(if self.mic_enabled { Color32::from_rgb(240, 253, 244) } else { ACCENT_RED_SOFT })
+                            .stroke(Stroke::new(1.0_f32, if self.mic_enabled { Color32::from_rgb(134, 239, 172) } else { Color32::from_rgb(252, 165, 165) }))
+                            .rounding(Rounding::same(6.0));
+                            if ui.add(mic_btn).on_hover_text("Toggle Microphone").clicked() {
                                 self.mic_enabled = !self.mic_enabled;
                                 if let Some(h) = &self.webrtc_handle {
                                     h.mic_enabled.store(
                                         self.mic_enabled,
-                                        std::sync::atomic::Ordering::Relaxed,
+                                        std::sync::atomic::Ordering::SeqCst,
                                     );
                                 }
                             }
-                            if ui
-                                .button(if self.show_chat_panel {
-                                    "Hide Chat"
-                                } else {
-                                    "Chat"
-                                })
-                                .clicked()
-                            {
+                            let chat_btn = egui::Button::new(RichText::new(if self.show_chat_panel { "💬 Hide" } else { "💬 Chat" }).color(TEXT_DARK))
+                                .fill(if self.show_chat_panel { ACCENT_RED_SOFT } else { BG_CARD })
+                                .stroke(Stroke::new(1.0_f32, BORDER_LIGHT))
+                                .rounding(Rounding::same(6.0));
+                            if ui.add(chat_btn).on_hover_text("Toggle Session Chat").clicked() {
                                 self.show_chat_panel = !self.show_chat_panel;
                             }
                         });
