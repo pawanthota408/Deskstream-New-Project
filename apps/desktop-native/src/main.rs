@@ -51,6 +51,9 @@ struct DeskStreamNativeApp {
     set_saved_flash: f64,
     account_email_input: String,
     account_password_input: String,
+    account_name_input: String,
+    account_signup_mode: bool,
+    account_auth_msg: Option<(String, bool)>,
     account_signed_in_email: Option<String>,
     license_key_input: String,
     license_active: bool,
@@ -199,6 +202,9 @@ impl Default for DeskStreamNativeApp {
             set_saved_flash: 0.0,
             account_email_input: String::new(),
             account_password_input: String::new(),
+            account_name_input: String::new(),
+            account_signup_mode: false,
+            account_auth_msg: None,
             account_signed_in_email: None,
             license_key_input: String::new(),
             license_active: false,
@@ -872,30 +878,78 @@ impl DeskStreamNativeApp {
                                 ui.label(RichText::new(msg).size(12.0).color(if self.license_active { GREEN_OK } else { ACCENT_RED }));
                             }
                         } else {
-                            ui.label(RichText::new("Account Login").strong().size(13.5).color(TEXT_DARK));
-                            ui.add_space(4.0);
-                            ui.add(egui::TextEdit::singleline(&mut self.account_email_input).hint_text("Email address").desired_width(280.0));
-                            ui.add_space(4.0);
-                            ui.add(egui::TextEdit::singleline(&mut self.account_password_input).password(true).hint_text("Password").desired_width(280.0));
-                            ui.add_space(8.0);
                             ui.horizontal(|ui| {
-                                if ui.add(egui::Button::new(RichText::new("Sign In").strong().color(Color32::WHITE)).fill(navy).rounding(Rounding::same(6.0)).min_size(Vec2::new(100.0, 32.0))).clicked() {
+                                let login_active = !self.account_signup_mode;
+                                if ui.add(
+                                    egui::Button::new(RichText::new("Sign In").strong().color(if login_active { Color32::WHITE } else { TEXT_DARK }))
+                                        .fill(if login_active { navy } else { Color32::from_rgb(241, 245, 249) })
+                                        .rounding(Rounding::same(6.0))
+                                        .min_size(Vec2::new(96.0, 30.0)),
+                                ).clicked() {
+                                    self.account_signup_mode = false;
+                                    self.account_auth_msg = None;
+                                }
+                                ui.add_space(6.0);
+                                let signup_active = self.account_signup_mode;
+                                if ui.add(
+                                    egui::Button::new(RichText::new("Sign Up").strong().color(if signup_active { Color32::WHITE } else { TEXT_DARK }))
+                                        .fill(if signup_active { ACCENT_RED } else { Color32::from_rgb(241, 245, 249) })
+                                        .rounding(Rounding::same(6.0))
+                                        .min_size(Vec2::new(96.0, 30.0)),
+                                ).clicked() {
+                                    self.account_signup_mode = true;
+                                    self.account_auth_msg = None;
+                                }
+                            });
+                            ui.add_space(10.0);
+                            if self.account_signup_mode {
+                                ui.label(RichText::new("Create Account").strong().size(13.5).color(TEXT_DARK));
+                                ui.add_space(4.0);
+                                ui.add(egui::TextEdit::singleline(&mut self.account_name_input).hint_text("Full name").desired_width(280.0));
+                                ui.add_space(4.0);
+                                ui.add(egui::TextEdit::singleline(&mut self.account_email_input).hint_text("Email address").desired_width(280.0));
+                                ui.add_space(4.0);
+                                ui.add(egui::TextEdit::singleline(&mut self.account_password_input).password(true).hint_text("Password (min 6 chars)").desired_width(280.0));
+                                ui.add_space(8.0);
+                                if ui.add(egui::Button::new(RichText::new("Create Account").strong().color(Color32::WHITE)).fill(ACCENT_RED).rounding(Rounding::same(6.0)).min_size(Vec2::new(140.0, 32.0))).clicked() {
+                                    let name = self.account_name_input.trim().to_string();
+                                    let email = self.account_email_input.trim().to_string();
+                                    let pass = self.account_password_input.clone();
+                                    if name.is_empty() || !email.contains('@') || pass.len() < 6 {
+                                        self.account_auth_msg = Some(("Enter name, valid email, and password (6+ chars).".to_string(), true));
+                                    } else {
+                                        self.account_signed_in_email = Some(email);
+                                        self.account_password_input.clear();
+                                        self.account_auth_msg = None;
+                                        self.account_signup_mode = false;
+                                        self.save_settings_to_disk();
+                                    }
+                                }
+                            } else {
+                                ui.label(RichText::new("Account Login").strong().size(13.5).color(TEXT_DARK));
+                                ui.add_space(4.0);
+                                ui.add(egui::TextEdit::singleline(&mut self.account_email_input).hint_text("Email address").desired_width(280.0));
+                                ui.add_space(4.0);
+                                ui.add(egui::TextEdit::singleline(&mut self.account_password_input).password(true).hint_text("Password").desired_width(280.0));
+                                ui.add_space(8.0);
+                                if ui.add(egui::Button::new(RichText::new("Sign In").strong().color(Color32::WHITE)).fill(navy).rounding(Rounding::same(6.0)).min_size(Vec2::new(110.0, 32.0))).clicked() {
                                     let email = self.account_email_input.trim().to_string();
                                     if email.contains('@') && !self.account_password_input.is_empty() {
                                         self.account_signed_in_email = Some(email);
                                         self.account_password_input.clear();
+                                        self.account_auth_msg = None;
                                         self.save_settings_to_disk();
+                                    } else {
+                                        self.account_auth_msg = Some(("Enter a valid email and password.".to_string(), true));
                                     }
                                 }
-                                ui.add_space(8.0);
-                                if ui.add(egui::Button::new(RichText::new("Sign Up").strong().color(Color32::WHITE)).fill(ACCENT_RED).rounding(Rounding::same(6.0)).min_size(Vec2::new(100.0, 32.0))).clicked() {
-                                    let _ = std::process::Command::new("cmd")
-                                        .args(["/C", "start", "", "https://friendssoftwaresolutions.in/DeskStream/register.php"])
-                                        .spawn();
-                                }
-                            });
+                            }
+                            if let Some((msg, is_err)) = &self.account_auth_msg {
+                                ui.add_space(6.0);
+                                ui.label(RichText::new(msg).size(12.0).color(if *is_err { ACCENT_RED } else { GREEN_OK }));
+                            }
                             ui.add_space(10.0);
-                            ui.label(RichText::new("Sign in or sign up to unlock License Key activation.").size(12.0).color(TEXT_MUTED));
+                            ui.label(RichText::new("Sign in or sign up above to unlock License Key activation.").size(12.0).color(TEXT_MUTED));
                         }
                     }
                     _ => {
