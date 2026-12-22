@@ -1892,6 +1892,34 @@ impl eframe::App for DeskStreamNativeApp {
                                 }
                             }
                         }
+                        Some("role.swap") => {
+                            // Remote peer requested reverse screen sharing: swap roles and re-negotiate.
+                            self.is_caller = !self.is_caller;
+                            self.remote_texture = None;
+                            self.last_frame_seq = 0;
+                            self.rendered_frames = 0;
+                            self.pending_answer = None;
+                            self.pending_ice.clear();
+                            if self.is_caller {
+                                self.remote_resolution = "Starting WebRTC viewer (swapped)...".to_string();
+                                if let Some(old) = self.webrtc_handle.take() {
+                                    old.stop();
+                                }
+                                let sid = self.active_session_id.clone();
+                                let sig_tx = self.signal_tx.clone();
+                                let store = Arc::clone(&self.frame_store);
+                                let chat_tx = self.chat_in_tx.clone();
+                                let init_tx = self.webrtc_init_tx.clone();
+                                self.rt.spawn(async move {
+                                    let res = webrtc_engine::start_viewer_session(sid, sig_tx, store, chat_tx)
+                                        .await
+                                        .map(Arc::new);
+                                    let _ = init_tx.send(res);
+                                });
+                            } else {
+                                self.remote_resolution = "Waiting for viewer offer (swapped)...".to_string();
+                            }
+                        }
                         _ => {}
                     }
                 }
@@ -2025,6 +2053,35 @@ impl eframe::App for DeskStreamNativeApp {
                                 self.status_text = "Ready for connections".to_string();
                             }
                             let _ = ui.button("Settings");
+                            if ui.button("Swap Screen").clicked() {
+                                if let Some(h) = self.webrtc_handle.clone() {
+                                    self.rt.spawn(async move {
+                                        h.send_json(serde_json::json!({ "type": "role.swap" })).await;
+                                    });
+                                }
+                                self.is_caller = !self.is_caller;
+                                self.remote_texture = None;
+                                self.last_frame_seq = 0;
+                                self.rendered_frames = 0;
+                                self.pending_answer = None;
+                                self.pending_ice.clear();
+                                if self.is_caller {
+                                    self.remote_resolution = "Starting WebRTC viewer (swapped)...".to_string();
+                                    let sid = self.active_session_id.clone();
+                                    let sig_tx = self.signal_tx.clone();
+                                    let store = Arc::clone(&self.frame_store);
+                                    let chat_tx = self.chat_in_tx.clone();
+                                    let init_tx = self.webrtc_init_tx.clone();
+                                    self.rt.spawn(async move {
+                                        let res = webrtc_engine::start_viewer_session(sid, sig_tx, store, chat_tx)
+                                            .await
+                                            .map(Arc::new);
+                                        let _ = init_tx.send(res);
+                                    });
+                                } else {
+                                    self.remote_resolution = "Waiting for viewer offer (swapped)...".to_string();
+                                }
+                            }
                             if ui
                                 .button(if self.rec_stop.is_some() {
                                     "Stop Rec"

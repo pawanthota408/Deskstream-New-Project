@@ -253,7 +253,8 @@ fn wire_chat_dc(
                 | Some("file.accept")
                 | Some("file.reject")
                 | Some("file.chunk")
-                | Some("file.done") => {
+                | Some("file.done")
+                | Some("role.swap") => {
                     let _ = chat_tx.send(("__FILE__".to_string(), text.to_string()));
                 }
                 _ => {}
