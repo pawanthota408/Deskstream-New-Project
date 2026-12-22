@@ -411,27 +411,219 @@ impl DeskStreamNativeApp {
     }
 
     fn render_about_page(&mut self, ui: &mut egui::Ui) {
-        card_frame().show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            if let Some(logo) = &self.logo_texture {
-                ui.add(egui::Image::new(logo).fit_to_exact_size(Vec2::new(220.0, 68.0)));
-                ui.add_space(12.0);
-            }
-            ui.label(RichText::new(format!("DeskStream Native v{}", env!("CARGO_PKG_VERSION"))).size(20.0).strong().color(TEXT_DARK));
-            ui.add_space(6.0);
-            ui.label(
-                RichText::new("Fast, lightweight native Rust remote desktop (no WebView2).")
+        let navy = Color32::from_rgb(15, 23, 62);
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            card_frame().inner_margin(Margin::same(24.0)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+
+                // Heading with red accent underline
+                ui.label(
+                    RichText::new("About DeskStream")
+                        .size(24.0)
+                        .strong()
+                        .color(navy),
+                );
+                let (bar_rect, _) =
+                    ui.allocate_exact_size(Vec2::new(190.0, 4.0), egui::Sense::hover());
+                ui.painter()
+                    .rect_filled(bar_rect, Rounding::same(2.0), BORDER_LIGHT);
+                let red_bar =
+                    egui::Rect::from_min_size(bar_rect.min, Vec2::new(48.0, 4.0));
+                ui.painter()
+                    .rect_filled(red_bar, Rounding::same(2.0), ACCENT_RED);
+
+                ui.add_space(22.0);
+
+                // Hero section: Logo + tagline + description
+                if let Some(logo) = &self.logo_texture {
+                    ui.add(egui::Image::new(logo).fit_to_exact_size(Vec2::new(280.0, 88.0)));
+                } else {
+                    ui.label(
+                        RichText::new("DeskStream")
+                            .size(34.0)
+                            .strong()
+                            .color(ACCENT_RED),
+                    );
+                }
+                ui.add_space(6.0);
+                ui.label(
+                    RichText::new("Secure Remote Desktop Solution")
+                        .size(16.5)
+                        .strong()
+                        .color(navy),
+                );
+                ui.add_space(8.0);
+                ui.label(
+                    RichText::new(
+                        "DeskStream is a fast, lightweight and secure remote desktop solution built with Rust,\ndesigned for seamless remote access, support and collaboration.",
+                    )
                     .size(13.5)
-                    .color(TEXT_MUTED),
-            );
-            ui.add_space(14.0);
-            ui.label(RichText::new("• Direct DXGI screen capture + Media Foundation H.264 (1080p, 6 Mbps)").color(TEXT_DARK));
-            ui.label(RichText::new("• Native GPU viewport (egui / OpenGL)").color(TEXT_DARK));
-            ui.label(RichText::new("• Bidirectional WebRTC Opus voice").color(TEXT_DARK));
-            ui.label(RichText::new("• Built-in session chat and file/folder transfer").color(TEXT_DARK));
-            ui.label(RichText::new("• Independent remote mouse & keyboard control").color(TEXT_DARK));
-            ui.add_space(14.0);
-            ui.label(RichText::new(format!("Your Device ID: {}", self.local_id)).color(TEXT_MUTED));
+                    .color(TEXT_DARK),
+                );
+
+                ui.add_space(26.0);
+
+                // 5-column feature highlights row
+                let features = [
+                    ("Secure", "End-to-end WebRTC"),
+                    ("Fast", "Low-latency H.264"),
+                    ("Lightweight", "No WebView2"),
+                    ("Reliable", "Auto-reconnect"),
+                    ("Cross-Platform", "(Windows, Android)"),
+                ];
+                Frame::none()
+                    .fill(Color32::from_rgb(248, 250, 252))
+                    .stroke(Stroke::new(1.0_f32, BORDER_LIGHT))
+                    .rounding(Rounding::same(10.0))
+                    .inner_margin(Margin::symmetric(12.0, 16.0))
+                    .show(ui, |ui| {
+                        ui.columns(5, |cols| {
+                            for (i, (title, sub)) in features.iter().enumerate() {
+                                cols[i].vertical_centered(|ui| {
+                                    let (dot_rect, _) = ui.allocate_exact_size(
+                                        Vec2::splat(28.0),
+                                        egui::Sense::hover(),
+                                    );
+                                    ui.painter().circle_filled(
+                                        dot_rect.center(),
+                                        13.0,
+                                        ACCENT_RED_SOFT,
+                                    );
+                                    ui.painter().circle_stroke(
+                                        dot_rect.center(),
+                                        13.0,
+                                        Stroke::new(1.5_f32, ACCENT_RED),
+                                    );
+                                    ui.add_space(6.0);
+                                    ui.label(
+                                        RichText::new(*title)
+                                            .size(13.5)
+                                            .strong()
+                                            .color(navy),
+                                    );
+                                    ui.label(
+                                        RichText::new(*sub)
+                                            .size(11.0)
+                                            .color(TEXT_MUTED),
+                                    );
+                                });
+                            }
+                        });
+                    });
+
+                ui.add_space(24.0);
+
+                // Developed by card: FSS | Friends Software Solutions + contact info
+                Frame::none()
+                    .fill(Color32::from_rgb(254, 248, 248))
+                    .stroke(Stroke::new(1.0_f32, Color32::from_rgb(241, 226, 226)))
+                    .rounding(Rounding::same(12.0))
+                    .inner_margin(Margin::same(20.0))
+                    .show(ui, |ui| {
+                        ui.columns(2, |cols| {
+                            cols[0].vertical(|ui| {
+                                ui.label(
+                                    RichText::new("Developed by")
+                                        .size(12.5)
+                                        .strong()
+                                        .color(navy),
+                                );
+                                ui.add_space(8.0);
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        RichText::new("FSS")
+                                            .size(28.0)
+                                            .strong()
+                                            .color(navy),
+                                    );
+                                    ui.add_space(8.0);
+                                    ui.separator();
+                                    ui.add_space(8.0);
+                                    ui.vertical(|ui| {
+                                        ui.label(
+                                            RichText::new("Friends Software Solutions")
+                                                .size(15.5)
+                                                .strong()
+                                                .color(navy),
+                                        );
+                                        ui.label(
+                                            RichText::new("Your Friendly IT Partner.")
+                                                .size(12.5)
+                                                .italics()
+                                                .color(TEXT_DARK),
+                                        );
+                                        let (u_rect, _) = ui.allocate_exact_size(
+                                            Vec2::new(110.0, 3.0),
+                                            egui::Sense::hover(),
+                                        );
+                                        ui.painter().rect_filled(
+                                            u_rect,
+                                            Rounding::same(2.0),
+                                            ACCENT_RED,
+                                        );
+                                    });
+                                });
+                            });
+
+                            cols[1].vertical(|ui| {
+                                ui.label(
+                                    RichText::new("Ameerpet, Hyderabad, Telangana, India")
+                                        .size(13.0)
+                                        .color(TEXT_DARK),
+                                );
+                                ui.add_space(5.0);
+                                ui.label(
+                                    RichText::new("www.friendssoftwaresolutions.in")
+                                        .size(13.0)
+                                        .color(TEXT_DARK),
+                                );
+                                ui.add_space(5.0);
+                                ui.label(
+                                    RichText::new("info@friendssoftwaresolutions.in")
+                                        .size(13.0)
+                                        .color(TEXT_DARK),
+                                );
+                                ui.add_space(5.0);
+                                ui.label(
+                                    RichText::new("+91 99855 17651")
+                                        .size(13.0)
+                                        .color(TEXT_DARK),
+                                );
+                            });
+                        });
+                    });
+
+                ui.add_space(20.0);
+
+                // Footer row: version pill + copyright
+                ui.horizontal(|ui| {
+                    Frame::none()
+                        .fill(Color32::from_rgb(241, 245, 249))
+                        .stroke(Stroke::new(1.0_f32, BORDER_LIGHT))
+                        .rounding(Rounding::same(12.0))
+                        .inner_margin(Margin::symmetric(12.0, 4.0))
+                        .show(ui, |ui| {
+                            ui.label(
+                                RichText::new(format!(
+                                    "DeskStream v{}",
+                                    env!("CARGO_PKG_VERSION")
+                                ))
+                                .size(12.0)
+                                .strong()
+                                .color(navy),
+                            );
+                        });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.label(
+                            RichText::new(
+                                "© 2026 Friends Software Solutions. All Rights Reserved.",
+                            )
+                            .size(12.0)
+                            .color(TEXT_MUTED),
+                        );
+                    });
+                });
+            });
         });
     }
 
