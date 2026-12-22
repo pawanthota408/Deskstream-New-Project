@@ -54,6 +54,14 @@ struct DeskStreamNativeApp {
     license_key_input: String,
     license_active: bool,
     license_status_msg: Option<String>,
+    /// Screen recording settings & state
+    rec_enabled: bool,
+    rec_use_custom_path: bool,
+    rec_custom_path: String,
+    rec_audio_mode: usize, // 0 = disabled, 1 = default
+    rec_mic_mode: usize,   // 0 = disabled, 1 = default
+    rec_child: Option<std::process::Child>,
+    rec_status: Option<String>,
     screen: ViewScreen,
     mode: ConnectMode,
     local_id: String,
@@ -185,6 +193,13 @@ impl Default for DeskStreamNativeApp {
             license_key_input: String::new(),
             license_active: false,
             license_status_msg: None,
+            rec_enabled: true,
+            rec_use_custom_path: false,
+            rec_custom_path: String::new(),
+            rec_audio_mode: 1,
+            rec_mic_mode: 1,
+            rec_child: None,
+            rec_status: None,
             screen: ViewScreen::Dashboard,
             mode: ConnectMode::Desktop,
             local_id,
@@ -421,6 +436,67 @@ impl DeskStreamNativeApp {
         }
     }
 
+    fn recording_dir(&self) -> std::path::PathBuf {
+        if self.rec_use_custom_path && !self.rec_custom_path.trim().is_empty() {
+            std::path::PathBuf::from(self.rec_custom_path.trim())
+        } else {
+            let home = std::env::var("USERPROFILE")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|_| std::env::temp_dir());
+            home.join("Videos").join("DeskStream").join("screen recordings")
+        }
+    }
+
+    fn toggle_screen_recording(&mut self) {
+        if let Some(mut child) = self.rec_child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+            self.rec_status = Some("Recording stopped and saved.".to_string());
+            return;
+        }
+        if !self.rec_enabled {
+            self.rec_status = Some("Enable Screen Recording first.".to_string());
+            return;
+        }
+        let dir = self.recording_dir();
+        let _ = std::fs::create_dir_all(&dir);
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let out_file = dir.join(format!("deskstream_rec_{ts}.mp4"));
+        match std::process::Command::new("ffmpeg")
+            .args([
+                "-y",
+                "-f",
+                "gdigrab",
+                "-framerate",
+                "30",
+                "-i",
+                "desktop",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-pix_fmt",
+                "yuv420p",
+                out_file.to_string_lossy().as_ref(),
+            ])
+            .spawn()
+        {
+            Ok(child) => {
+                self.rec_child = Some(child);
+                self.rec_status = Some(format!("Recording to {}", out_file.display()));
+            }
+            Err(_) => {
+                self.rec_status = Some(
+                    "ffmpeg not found in PATH. Install ffmpeg to record desktop video to MP4."
+                        .to_string(),
+                );
+            }
+        }
+    }
+
     fn render_recent_sessions_page(&mut self, ui: &mut egui::Ui) {
         card_frame().show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -508,6 +584,7 @@ impl DeskStreamNativeApp {
                     "Audio",
                     "Network",
                     "Account & License",
+                    "Screen Recording",
                 ];
                 for (idx, name) in tabs.iter().enumerate() {
                     let active = self.settings_tab == idx;
@@ -589,7 +666,7 @@ impl DeskStreamNativeApp {
                             }
                         }
                     }
-                    _ => {
+                    6 => {
                         ui.label(RichText::new("Account & License").size(18.0).strong().color(navy));
                         ui.label(RichText::new("Sign in to your DeskStream account and manage your license key.").size(12.0).color(TEXT_MUTED));
                         ui.add_space(14.0);
@@ -657,6 +734,61 @@ impl DeskStreamNativeApp {
                         if let Some(msg) = &self.license_status_msg {
                             ui.add_space(4.0);
                             ui.label(RichText::new(msg).size(12.0).color(if self.license_active { GREEN_OK } else { ACCENT_RED }));
+                        }
+                    }
+                    _ => {
+                        ui.label(RichText::new("Screen Recording").size(18.0).strong().color(navy));
+                        ui.label(RichText::new("Configure screen recording path, audio capture, and start/stop recording.").size(12.0).color(TEXT_MUTED));
+                        ui.add_space(12.0);
+                        Self::toggle_row(ui, "Enable Screen Recording", "Allow recording the desktop or active session to disk.", &mut self.rec_enabled);
+                        ui.add_space(8.0);
+                        ui.label(RichText::new("Screen Recording Path").strong().size(13.5).color(TEXT_DARK));
+                        ui.horizontal(|ui| {
+                            ui.radio_value(&mut self.rec_use_custom_path, false, "Default");
+                            ui.radio_value(&mut self.rec_use_custom_path, true, "Custom");
+                            if self.rec_use_custom_path && ui.button("Browse...").clicked() {
+                                if let Some(dir) = file_transfer::pick_folder() {
+                                    self.rec_custom_path = dir.to_string_lossy().to_string();
+                                }
+                            }
+                        });
+                        let rec_dir = self.recording_dir();
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(rec_dir.to_string_lossy()).size(12.0).color(TEXT_MUTED));
+                            if ui.small_button("Open Folder").clicked() {
+                                let _ = std::fs::create_dir_all(&rec_dir);
+                                let _ = std::process::Command::new("explorer").arg(&rec_dir).spawn();
+                            }
+                        });
+                        ui.add_space(10.0);
+                        ui.label(RichText::new("Audio Input (System Sound)").strong().size(13.5).color(TEXT_DARK));
+                        ui.horizontal(|ui| {
+                            ui.radio_value(&mut self.rec_audio_mode, 0, "Disabled");
+                            ui.radio_value(&mut self.rec_audio_mode, 1, "Default audio device");
+                        });
+                        ui.add_space(8.0);
+                        ui.label(RichText::new("Microphone Input").strong().size(13.5).color(TEXT_DARK));
+                        ui.horizontal(|ui| {
+                            ui.radio_value(&mut self.rec_mic_mode, 0, "Disabled");
+                            ui.radio_value(&mut self.rec_mic_mode, 1, "Default audio device");
+                        });
+                        ui.add_space(12.0);
+                        let is_rec = self.rec_child.is_some();
+                        if ui.add(
+                            egui::Button::new(
+                                RichText::new(if is_rec { "Stop Recording" } else { "Start Recording" })
+                                    .strong()
+                                    .color(Color32::WHITE),
+                            )
+                            .fill(if is_rec { Color32::from_rgb(71, 85, 105) } else { ACCENT_RED })
+                            .rounding(Rounding::same(6.0))
+                            .min_size(Vec2::new(136.0, 32.0)),
+                        ).clicked() {
+                            self.toggle_screen_recording();
+                        }
+                        if let Some(st) = &self.rec_status {
+                            ui.add_space(6.0);
+                            ui.label(RichText::new(st).size(12.0).color(if is_rec { ACCENT_RED } else { GREEN_OK }));
                         }
                     }
                 }
@@ -1845,6 +1977,16 @@ impl eframe::App for DeskStreamNativeApp {
                                 self.status_text = "Ready for connections".to_string();
                             }
                             let _ = ui.button("Settings");
+                            if ui
+                                .button(if self.rec_child.is_some() {
+                                    "Stop Rec"
+                                } else {
+                                    "Record"
+                                })
+                                .clicked()
+                            {
+                                self.toggle_screen_recording();
+                            }
                             if ui.button("File Transfer").clicked() {
                                 self.show_file_menu = !self.show_file_menu;
                             }
