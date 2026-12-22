@@ -33,6 +33,27 @@ use crate::webrtc::audio::{
     start_audio_capture_loop, start_audio_playback_loop_with_mute, OpusCodecEngine,
 };
 
+/// Single consumer that serialises input events onto the DataChannel in FIFO order.
+/// (Spawning one task per event lets the multi-threaded runtime reorder KeyDown/KeyUp.)
+fn spawn_input_pump(
+    slot: Arc<Mutex<Option<Arc<RTCDataChannel>>>>,
+) -> tokio::sync::mpsc::UnboundedSender<RemoteInputEvent> {
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<RemoteInputEvent>();
+    tokio::spawn(async move {
+        while let Some(ev) = rx.recv().await {
+            let msg = serde_json::json!({
+                "type": "input.event",
+                "event": ev,
+            })
+            .to_string();
+            if let Some(dc) = slot.lock().await.clone() {
+                let _ = dc.send_text(msg).await;
+            }
+        }
+    });
+    tx
+}
+
 pub struct NativeWebRtcHandle {
     pub peer: Arc<RTCPeerConnection>,
     pub chat_dc: Arc<Mutex<Option<Arc<RTCDataChannel>>>>,
@@ -40,6 +61,9 @@ pub struct NativeWebRtcHandle {
     pub mic_enabled: Arc<AtomicBool>,
     pub speaker_muted: Arc<AtomicBool>,
     rt: tokio::runtime::Handle,
+    /// Ordered input pipe: every input event goes through ONE consumer task, so key/mouse
+    /// events reach the DataChannel in exactly the order they were produced.
+    input_tx: tokio::sync::mpsc::UnboundedSender<RemoteInputEvent>,
     /// (remote description applied?, ICE candidates that arrived before it was)
     ice_gate: Arc<Mutex<(bool, Vec<RTCIceCandidateInit>)>>,
 }
@@ -125,20 +149,21 @@ impl NativeWebRtcHandle {
         }
     }
 
+    /// Non-blocking, order-preserving. Safe to call from any thread (UI thread, keyboard hook).
+    pub fn queue_input(&self, ev: RemoteInputEvent) {
+        let _ = self.input_tx.send(ev);
+    }
+
     pub async fn send_input(&self, ev: &RemoteInputEvent) {
-        let msg = serde_json::json!({
-            "type": "input.event",
-            "event": ev,
-        })
-        .to_string();
-        if let Some(dc) = self.chat_dc.lock().await.clone() {
-            let _ = dc.send_text(msg).await;
-        }
+        self.queue_input(ev.clone());
     }
 
     /// Stops capture/decode threads and closes the peer connection (so the remote side
     /// sees the session end instead of a frozen picture).
     pub fn stop(&self) {
+        // Viewer: release any key still held on the Host, then stop capturing the keyboard.
+        crate::platform::kbd_hook::release_held();
+        crate::platform::kbd_hook::set_sink(None);
         self.cancel.store(true, Ordering::Relaxed);
         let peer = Arc::clone(&self.peer);
         self.rt.spawn(async move {
@@ -217,10 +242,16 @@ fn wire_ice(peer: &Arc<RTCPeerConnection>, session_id: String, signal_tx: tokio_
 fn wire_chat_dc(
     dc: Arc<RTCDataChannel>,
     chat_rx_tx: std::sync::mpsc::Sender<(String, String)>,
-    allow_input: bool,
+    input: Arc<RemoteInputController>,
 ) {
-    let input = Arc::new(RemoteInputController::new());
-    input.set_enabled(allow_input);
+    // If the channel goes away while keys are held, release them on the Host.
+    let input_close = Arc::clone(&input);
+    dc.on_close(Box::new(move || {
+        let i = Arc::clone(&input_close);
+        Box::pin(async move {
+            i.release_all();
+        })
+    }));
     dc.on_message(Box::new(move |msg| {
         let chat_tx = chat_rx_tx.clone();
         let input_c = Arc::clone(&input);
@@ -242,7 +273,8 @@ fn wire_chat_dc(
                         let _ = chat_tx.send((sender, body.to_string()));
                     }
                 }
-                Some("input.event") if allow_input => {
+                Some("input.event") => {
+                    // Permission is enforced by RemoteInputController::inject (disabled on the Viewer side).
                     if let Some(ev_val) = val.get("event") {
                         if let Ok(ev) = serde_json::from_value::<RemoteInputEvent>(ev_val.clone()) {
                             let _ = input_c.inject(&ev);
@@ -284,7 +316,8 @@ pub async fn start_viewer_session(
         .create_data_channel("chat", None)
         .await
         .map_err(|e| format!("create_data_channel failed: {e}"))?;
-    wire_chat_dc(Arc::clone(&dc), chat_rx_tx, false);
+    // Viewer side never injects input locally: controller stays disabled.
+    wire_chat_dc(Arc::clone(&dc), chat_rx_tx, Arc::new(RemoteInputController::new()));
     *chat_dc_slot.lock().await = Some(dc);
 
     let _ = peer
@@ -439,6 +472,7 @@ pub async fn start_viewer_session(
         .map_err(|e| format!("set_local_description failed: {e}"))?;
     let _ = signal_tx.send(SignalCmd::SendOffer { session_id, sdp });
 
+    let input_tx = spawn_input_pump(Arc::clone(&chat_dc_slot));
     Ok(NativeWebRtcHandle {
         peer,
         chat_dc: chat_dc_slot,
@@ -446,6 +480,7 @@ pub async fn start_viewer_session(
         mic_enabled,
         speaker_muted,
         rt: tokio::runtime::Handle::current(),
+        input_tx,
         ice_gate: Arc::new(Mutex::new((false, Vec::new()))),
     })
 }
@@ -514,12 +549,16 @@ pub async fn start_host_session(
         Arc::clone(&mic_enabled),
     );
 
+    let host_input = Arc::new(RemoteInputController::new());
+    host_input.set_enabled(allow_control);
     let dc_slot = Arc::clone(&chat_dc_slot);
+    let host_input_dc = Arc::clone(&host_input);
     peer.on_data_channel(Box::new(move |dc| {
         let slot = Arc::clone(&dc_slot);
         let ctx_tx = chat_rx_tx.clone();
+        let ctl = Arc::clone(&host_input_dc);
         Box::pin(async move {
-            wire_chat_dc(Arc::clone(&dc), ctx_tx, allow_control);
+            wire_chat_dc(Arc::clone(&dc), ctx_tx, ctl);
             *slot.lock().await = Some(dc);
         })
     }));
@@ -562,9 +601,19 @@ pub async fn start_host_session(
             }
         });
         let fi2 = Arc::clone(&force_idr);
+        let host_input_state = Arc::clone(&host_input);
         peer.on_peer_connection_state_change(Box::new(move |s| {
             if s == RTCPeerConnectionState::Connected {
                 fi2.store(true, Ordering::Relaxed);
+            }
+            if matches!(
+                s,
+                RTCPeerConnectionState::Disconnected
+                    | RTCPeerConnectionState::Failed
+                    | RTCPeerConnectionState::Closed
+            ) {
+                // Viewer vanished: never leave Alt/Ctrl/Shift/Win pressed on this PC.
+                host_input_state.release_all();
             }
             Box::pin(async {})
         }));
@@ -692,6 +741,7 @@ pub async fn start_host_session(
         worker.stop();
     });
 
+    let input_tx = spawn_input_pump(Arc::clone(&chat_dc_slot));
     Ok(NativeWebRtcHandle {
         peer,
         chat_dc: chat_dc_slot,
@@ -699,6 +749,7 @@ pub async fn start_host_session(
         mic_enabled,
         speaker_muted,
         rt: tokio::runtime::Handle::current(),
+        input_tx,
         // The remote offer is already applied, so candidates can be added immediately.
         ice_gate: Arc::new(Mutex::new((true, Vec::new()))),
     })

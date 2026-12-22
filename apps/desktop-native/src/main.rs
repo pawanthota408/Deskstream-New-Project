@@ -67,7 +67,6 @@ struct DeskStreamNativeApp {
     show_swap_request_modal: bool,
     swap_status_msg: Option<String>,
     host_menu_open: bool,
-    kbd_hook_rx: std::sync::mpsc::Receiver<(bool, u16, bool)>,
     screen: ViewScreen,
     mode: ConnectMode,
     local_id: String,
@@ -187,6 +186,7 @@ impl Default for DeskStreamNativeApp {
         );
         let (webrtc_init_tx, webrtc_init_rx) = std::sync::mpsc::channel();
         let (chat_in_tx, chat_in_rx) = std::sync::mpsc::channel();
+        platform::kbd_hook::start_hook();
         Self {
             tab: NavTab::NewSession,
             settings_tab: 0,
@@ -211,7 +211,6 @@ impl Default for DeskStreamNativeApp {
             show_swap_request_modal: false,
             swap_status_msg: None,
             host_menu_open: false,
-            kbd_hook_rx: platform::kbd_hook::start_hook(),
             screen: ViewScreen::Dashboard,
             mode: ConnectMode::Desktop,
             local_id,
@@ -1496,40 +1495,41 @@ impl DeskStreamNativeApp {
                                         } else {
                                             platform::input::RemoteInputEvent::MouseUp { button: btn, x_norm: xn, y_norm: yn }
                                         };
-                                        let hc = Arc::clone(&h);
-                                        self.rt.spawn(async move { hc.send_input(&inp).await; });
+                                        h.queue_input(inp);
                                     }
                                     egui::Event::MouseWheel { delta, .. } => {
                                         let dy = (delta.y * 4.0) as i32;
                                         if dy != 0 {
-                                            let hc = Arc::clone(&h);
-                                            self.rt.spawn(async move {
-                                                hc.send_input(&platform::input::RemoteInputEvent::MouseWheel { delta_y: dy }).await;
-                                            });
+                                            h.queue_input(platform::input::RemoteInputEvent::MouseWheel { delta_y: dy });
                                         }
                                     }
-                                    egui::Event::Key { key, pressed, repeat: false, modifiers, .. } if !self.show_chat_panel => {
+                                    // Fallback only: when the low-level keyboard hook is installed it captures
+                                    // every key (including Alt/Win combos) with exact ordering.
+                                    egui::Event::Key { key, pressed, repeat: false, modifiers, .. }
+                                        if !self.show_chat_panel && !platform::kbd_hook::is_installed() =>
+                                    {
                                         if let Some(vk) = egui_key_to_vk(key) {
-                                            let hc = Arc::clone(&h);
-                                            let alt = modifiers.alt;
-                                            let ctrl = modifiers.ctrl;
-                                            let shift = modifiers.shift;
-                                            let cmd = modifiers.command && !ctrl;
-                                            self.rt.spawn(async move {
-                                                if pressed {
-                                                    if alt { hc.send_input(&platform::input::RemoteInputEvent::KeyDown { vk_code: 0x12 }).await; }
-                                                    if ctrl { hc.send_input(&platform::input::RemoteInputEvent::KeyDown { vk_code: 0x11 }).await; }
-                                                    if shift { hc.send_input(&platform::input::RemoteInputEvent::KeyDown { vk_code: 0x10 }).await; }
-                                                    if cmd { hc.send_input(&platform::input::RemoteInputEvent::KeyDown { vk_code: 0x5B }).await; }
-                                                    hc.send_input(&platform::input::RemoteInputEvent::KeyDown { vk_code: vk }).await;
-                                                } else {
-                                                    hc.send_input(&platform::input::RemoteInputEvent::KeyUp { vk_code: vk }).await;
-                                                    if cmd { hc.send_input(&platform::input::RemoteInputEvent::KeyUp { vk_code: 0x5B }).await; }
-                                                    if shift { hc.send_input(&platform::input::RemoteInputEvent::KeyUp { vk_code: 0x10 }).await; }
-                                                    if ctrl { hc.send_input(&platform::input::RemoteInputEvent::KeyUp { vk_code: 0x11 }).await; }
-                                                    if alt { hc.send_input(&platform::input::RemoteInputEvent::KeyUp { vk_code: 0x12 }).await; }
+                                            use platform::input::RemoteInputEvent as Ev;
+                                            let mut seq: Vec<Ev> = Vec::new();
+                                            let mods: [(bool, u16); 3] = [
+                                                (modifiers.alt, 0xA4),
+                                                (modifiers.ctrl, 0xA2),
+                                                (modifiers.shift, 0xA0),
+                                            ];
+                                            if pressed {
+                                                for (on, m) in mods {
+                                                    if on { seq.push(Ev::KeyDown { vk_code: m, scan: 0, extended: false }); }
                                                 }
-                                            });
+                                                seq.push(Ev::KeyDown { vk_code: vk, scan: 0, extended: false });
+                                            } else {
+                                                seq.push(Ev::KeyUp { vk_code: vk, scan: 0, extended: false });
+                                                for (on, m) in mods.into_iter().rev() {
+                                                    if on { seq.push(Ev::KeyUp { vk_code: m, scan: 0, extended: false }); }
+                                                }
+                                            }
+                                            for ev in seq {
+                                                h.queue_input(ev);
+                                            }
                                         }
                                     }
                                     _ => {}
@@ -1813,6 +1813,19 @@ impl eframe::App for DeskStreamNativeApp {
             match res {
                 Ok(handle) => {
                     // Replay anything that arrived while the connection was being built.
+                    if self.is_caller {
+                        let hk = Arc::clone(&handle);
+                        platform::kbd_hook::set_sink(Some(Arc::new(
+                            move |k: platform::kbd_hook::HookKey| {
+                                use platform::input::RemoteInputEvent as Ev;
+                                hk.queue_input(if k.down {
+                                    Ev::KeyDown { vk_code: k.vk, scan: k.scan, extended: k.extended }
+                                } else {
+                                    Ev::KeyUp { vk_code: k.vk, scan: k.scan, extended: k.extended }
+                                });
+                            },
+                        )));
+                    }
                     let answer = self.pending_answer.take();
                     let ices = std::mem::take(&mut self.pending_ice);
                     if answer.is_some() || !ices.is_empty() {
@@ -2040,24 +2053,16 @@ impl eframe::App for DeskStreamNativeApp {
 
         let is_viewer_session = self.screen == ViewScreen::ActiveSession && self.is_caller;
         let is_host_session = self.screen == ViewScreen::ActiveSession && !self.is_caller;
-        let win_focused = ctx.input(|i| i.focused);
-        platform::kbd_hook::set_active(is_viewer_session && win_focused && !self.show_chat_panel);
-        while let Ok((is_down, vk, alt_down)) = self.kbd_hook_rx.try_recv() {
-            if let Some(h) = self.webrtc_handle.clone() {
-                self.rt.spawn(async move {
-                    if is_down {
-                        if alt_down && vk == 0x09 {
-                            h.send_input(&platform::input::RemoteInputEvent::KeyDown { vk_code: 0x12 }).await;
-                        }
-                        h.send_input(&platform::input::RemoteInputEvent::KeyDown { vk_code: vk }).await;
-                    } else {
-                        h.send_input(&platform::input::RemoteInputEvent::KeyUp { vk_code: vk }).await;
-                        if alt_down && vk == 0x09 {
-                            h.send_input(&platform::input::RemoteInputEvent::KeyUp { vk_code: 0x12 }).await;
-                        }
-                    }
-                });
-            }
+        // Capture the whole keyboard (Alt+Tab, Win, ...) while a remote-control viewer session
+        // is running. The hook itself checks that one of our windows is in the foreground.
+        let hook_wanted = is_viewer_session
+            && self.mode == ConnectMode::Desktop
+            && !self.show_chat_panel
+            && self.webrtc_handle.is_some();
+        platform::kbd_hook::set_active(hook_wanted);
+        if !hook_wanted {
+            // Anything still held (chat opened, session ended, ...) is released on the Host.
+            platform::kbd_hook::release_held();
         }
         // Keep Host window always-on-top so floating controls & chat stay visible over any app.
         ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(if is_host_session {

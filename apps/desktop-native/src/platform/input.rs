@@ -1,7 +1,10 @@
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_KEYUP,
+    SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYBD_EVENT_FLAGS,
+    KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP,
     MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN,
     MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP,
     MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL, MOUSEINPUT, VIRTUAL_KEY,
@@ -29,9 +32,19 @@ pub enum RemoteInputEvent {
     },
     KeyDown {
         vk_code: u16,
+        /// Hardware scan code as seen by the Viewer (0 = let the Host derive it).
+        #[serde(default)]
+        scan: u16,
+        /// Extended-key flag as seen by the Viewer (only trusted when `scan != 0`).
+        #[serde(default)]
+        extended: bool,
     },
     KeyUp {
         vk_code: u16,
+        #[serde(default)]
+        scan: u16,
+        #[serde(default)]
+        extended: bool,
     },
 }
 
@@ -43,14 +56,98 @@ pub enum MouseButton {
     Middle,
 }
 
+/// Keys whose hardware scan code carries the "extended" prefix (E0 xx).
+fn is_extended_vk(vk: u16) -> bool {
+    matches!(
+        vk,
+        0x03 // VK_CANCEL (Ctrl+Break)
+        | 0x21..=0x28 // PgUp PgDn End Home Left Up Right Down
+        | 0x2C // Print Screen
+        | 0x2D // Insert
+        | 0x2E // Delete
+        | 0x5B | 0x5C | 0x5D // Win L/R, Apps
+        | 0x6F // Numpad divide
+        | 0x90 // NumLock
+        | 0xA3 // Right Ctrl
+        | 0xA5 // Right Alt
+    )
+}
+
 pub struct RemoteInputController {
     enabled: AtomicBool,
+    /// Keys currently held down by injected input: vk -> (scan, extended).
+    pressed: Mutex<HashMap<u16, (u16, bool)>>,
 }
 
 impl RemoteInputController {
     pub fn new() -> Self {
         Self {
             enabled: AtomicBool::new(false),
+            pressed: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn send_key_raw(vk: u16, scan_hint: u16, ext_hint: bool, up: bool) -> Result<(u16, bool), String> {
+        let scan = if scan_hint != 0 {
+            scan_hint
+        } else {
+            unsafe {
+                windows::Win32::UI::Input::KeyboardAndMouse::MapVirtualKeyW(
+                    vk as u32,
+                    windows::Win32::UI::Input::KeyboardAndMouse::MAPVK_VK_TO_VSC,
+                ) as u16
+            }
+        };
+        // Trust the Viewer's flag when it supplied a real scan code; otherwise use the VK table.
+        let ext = if scan_hint != 0 { ext_hint } else { is_extended_vk(vk) };
+        let mut flags = KEYBD_EVENT_FLAGS(0);
+        if ext {
+            flags |= KEYEVENTF_EXTENDEDKEY;
+        }
+        if up {
+            flags |= KEYEVENTF_KEYUP;
+        }
+        let input = INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VIRTUAL_KEY(vk),
+                    wScan: scan,
+                    dwFlags: flags,
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        };
+        let sent = unsafe { SendInput(&[input], std::mem::size_of::<INPUT>() as i32) };
+        if sent == 0 {
+            return Err("SendInput blocked (e.g. protected desktop or UIPI boundary)".to_string());
+        }
+        Ok((scan, ext))
+    }
+
+    fn inject_key(&self, vk: u16, scan_hint: u16, ext_hint: bool, up: bool) -> Result<(), String> {
+        let (scan, ext) = Self::send_key_raw(vk, scan_hint, ext_hint, up)?;
+        if let Ok(mut p) = self.pressed.lock() {
+            if up {
+                p.remove(&vk);
+            } else {
+                p.insert(vk, (scan, ext));
+            }
+        }
+        Ok(())
+    }
+
+    /// Release every key this controller pressed and has not released yet (viewer vanished,
+    /// session ended, ...). Prevents stuck Alt/Ctrl/Shift/Win on the Host.
+    pub fn release_all(&self) {
+        let keys: Vec<(u16, (u16, bool))> = match self.pressed.lock() {
+            Ok(mut p) => p.drain().collect(),
+            Err(_) => Vec::new(),
+        };
+        for (vk, (scan, ext)) in keys {
+            // `scan` is a real scan code here, so the stored `ext` flag is used as-is.
+            let _ = Self::send_key_raw(vk, scan.max(1), ext, true);
         }
     }
 
@@ -74,6 +171,22 @@ impl RemoteInputController {
     pub fn inject(&self, event: &RemoteInputEvent) -> Result<(), String> {
         if !self.is_enabled() {
             return Err("Remote control permission is not enabled".to_string());
+        }
+
+        // Keyboard events are injected one-by-one in arrival order (the Viewer sends real
+        // down/up pairs for every key, including modifiers).
+        match event {
+            RemoteInputEvent::KeyDown {
+                vk_code,
+                scan,
+                extended,
+            } => return self.inject_key(*vk_code, *scan, *extended, false),
+            RemoteInputEvent::KeyUp {
+                vk_code,
+                scan,
+                extended,
+            } => return self.inject_key(*vk_code, *scan, *extended, true),
+            _ => {}
         }
 
         let input = match event {
@@ -195,46 +308,8 @@ impl RemoteInputController {
                     },
                 },
             },
-            RemoteInputEvent::KeyDown { vk_code } => {
-                let scan = unsafe {
-                    windows::Win32::UI::Input::KeyboardAndMouse::MapVirtualKeyW(
-                        *vk_code as u32,
-                        windows::Win32::UI::Input::KeyboardAndMouse::MAPVK_VK_TO_VSC,
-                    ) as u16
-                };
-                INPUT {
-                    r#type: INPUT_KEYBOARD,
-                    Anonymous: INPUT_0 {
-                        ki: KEYBDINPUT {
-                            wVk: VIRTUAL_KEY(*vk_code),
-                            wScan: scan,
-                            dwFlags: Default::default(),
-                            time: 0,
-                            dwExtraInfo: 0,
-                        },
-                    },
-                }
-            }
-            RemoteInputEvent::KeyUp { vk_code } => {
-                let scan = unsafe {
-                    windows::Win32::UI::Input::KeyboardAndMouse::MapVirtualKeyW(
-                        *vk_code as u32,
-                        windows::Win32::UI::Input::KeyboardAndMouse::MAPVK_VK_TO_VSC,
-                    ) as u16
-                };
-                INPUT {
-                    r#type: INPUT_KEYBOARD,
-                    Anonymous: INPUT_0 {
-                        ki: KEYBDINPUT {
-                            wVk: VIRTUAL_KEY(*vk_code),
-                            wScan: scan,
-                            dwFlags: KEYEVENTF_KEYUP,
-                            time: 0,
-                            dwExtraInfo: 0,
-                        },
-                    },
-                }
-            }
+            // Handled above.
+            RemoteInputEvent::KeyDown { .. } | RemoteInputEvent::KeyUp { .. } => return Ok(()),
         };
 
         let sent = unsafe { SendInput(&[input], std::mem::size_of::<INPUT>() as i32) };
@@ -314,9 +389,9 @@ mod tests {
         ));
         let kd: RemoteInputEvent =
             serde_json::from_str(r#"{"kind":"key_down","vk_code":65}"#).unwrap();
-        assert!(matches!(kd, RemoteInputEvent::KeyDown { vk_code: 65 }));
+        assert!(matches!(kd, RemoteInputEvent::KeyDown { vk_code: 65, scan: 0, extended: false }));
         let ku: RemoteInputEvent =
             serde_json::from_str(r#"{"kind":"key_up","vk_code":13}"#).unwrap();
-        assert!(matches!(ku, RemoteInputEvent::KeyUp { vk_code: 13 }));
+        assert!(matches!(ku, RemoteInputEvent::KeyUp { vk_code: 13, scan: 0, extended: false }));
     }
 }
