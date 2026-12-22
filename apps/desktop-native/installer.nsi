@@ -1,7 +1,9 @@
 !include "MUI2.nsh"
 
 Name "DeskStream Native"
-OutFile "DeskStream-Native-0.8.7-Setup.exe"
+OutFile "DeskStream-Native-0.8.8-Setup.exe"
+!define MUI_ICON "assets\icon.ico"
+!define MUI_UNICON "assets\icon.ico"
 InstallDir "$LOCALAPPDATA\Programs\DeskStream Native"
 RequestExecutionLevel user
 

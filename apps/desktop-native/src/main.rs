@@ -71,6 +71,7 @@ struct DeskStreamNativeApp {
     copied_flash: f64,
     fit_mode_fill: bool,
     remote_texture: Option<egui::TextureHandle>,
+    logo_texture: Option<egui::TextureHandle>,
     remote_resolution: String,
     rendered_frames: u64,
     show_chat_panel: bool,
@@ -185,6 +186,7 @@ impl Default for DeskStreamNativeApp {
             copied_flash: 0.0,
             fit_mode_fill: true,
             remote_texture: None,
+            logo_texture: None,
             remote_resolution: "Waiting for remote frame...".to_string(),
             rendered_frames: 0,
             show_chat_panel: false,
@@ -249,27 +251,22 @@ impl DeskStreamNativeApp {
     fn render_sidebar(&mut self, ui: &mut egui::Ui) {
         ui.vertical(|ui| {
             ui.add_space(6.0);
-            // Brand header
-            ui.horizontal(|ui| {
-                let (rect, _) = ui.allocate_exact_size(Vec2::splat(28.0), egui::Sense::hover());
-                ui.painter()
-                    .rect_filled(rect, Rounding::same(7.0), ACCENT_RED);
-                ui.painter().text(
-                    rect.center(),
-                    egui::Align2::CENTER_CENTER,
-                    "D",
-                    FontId::proportional(16.0),
-                    Color32::WHITE,
+            // Brand header (official DeskStream logo)
+            if self.logo_texture.is_none() {
+                let img = egui::ColorImage::from_rgba_unmultiplied(
+                    [190, 60],
+                    include_bytes!("../assets/logo_wide.rgba"),
                 );
-                ui.add_space(6.0);
-                ui.label(
-                    RichText::new("DeskStream")
-                        .size(20.0)
-                        .strong()
-                        .color(TEXT_DARK),
-                );
-            });
-            ui.add_space(18.0);
+                self.logo_texture = Some(ui.ctx().load_texture(
+                    "deskstream_logo",
+                    img,
+                    egui::TextureOptions::LINEAR,
+                ));
+            }
+            if let Some(logo) = &self.logo_texture {
+                ui.add(egui::Image::new(logo).fit_to_exact_size(Vec2::new(186.0, 58.0)));
+            }
+            ui.add_space(12.0);
 
             let nav_items = [
                 (NavTab::NewSession, "  New Session"),
@@ -1173,12 +1170,16 @@ impl eframe::App for DeskStreamNativeApp {
                 )
                 .show(ctx, |ui| {
                     ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new("DeskStream")
-                                .size(17.0)
-                                .strong()
-                                .color(TEXT_DARK),
-                        );
+                        if let Some(logo) = &self.logo_texture {
+                            ui.add(egui::Image::new(logo).fit_to_exact_size(Vec2::new(108.0, 34.0)));
+                        } else {
+                            ui.label(
+                                RichText::new("DeskStream")
+                                    .size(17.0)
+                                    .strong()
+                                    .color(TEXT_DARK),
+                            );
+                        }
                         ui.separator();
                         ui.label(
                             RichText::new(format!(
@@ -1562,6 +1563,11 @@ fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("DeskStream")
+            .with_icon(egui::IconData {
+                rgba: include_bytes!("../assets/icon_64.rgba").to_vec(),
+                width: 64,
+                height: 64,
+            })
             .with_inner_size([1120.0, 680.0])
             .with_min_inner_size([920.0, 560.0]),
         ..Default::default()
