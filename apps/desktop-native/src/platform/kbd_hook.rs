@@ -135,13 +135,28 @@ mod imp {
 
     /// Returns true when the event must be swallowed locally.
     unsafe fn handle_key(key: HookKey) -> bool {
+        static LAST_STATE: AtomicU32 = AtomicU32::new(99);
         let idx = (key.vk & 0xFF) as usize;
         let held = HELD[idx].load(Relaxed);
         if key.down {
-            if !ACTIVE.load(Relaxed) || !our_window_is_foreground() {
+            let active = ACTIVE.load(Relaxed);
+            let fg_ours = our_window_is_foreground();
+            let sink_opt = current_sink();
+            let has_sink = sink_opt.is_some();
+            let state = (active as u32) | ((fg_ours as u32) << 1) | ((has_sink as u32) << 2);
+            if LAST_STATE.swap(state, Relaxed) != state {
+                crate::core::diag_log::log_diag(
+                    "",
+                    "",
+                    "kbd",
+                    "hook_state",
+                    &format!("vk=0x{:02X} active={active} fg_ours={fg_ours} has_sink={has_sink}", key.vk),
+                );
+            }
+            if !active || !fg_ours {
                 return false;
             }
-            let Some(sink) = current_sink() else {
+            let Some(sink) = sink_opt else {
                 return false;
             };
             if held != 0 && is_modifier(key.vk) {

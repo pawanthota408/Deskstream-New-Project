@@ -1537,23 +1537,46 @@ impl DeskStreamNativeApp {
                             }
                         }
                     }
-                    // Draw live Host OS cursor (red dot with white border)
+                    // Draw live Host OS cursor as a real arrow pointer (red fill, white border)
                     if let Some((hxn, hyn)) = self.host_cursor_norm {
                         let hx = img_rect.left() + (hxn as f32) * img_rect.width();
                         let hy = img_rect.top() + (hyn as f32) * img_rect.height();
                         let hp = egui::pos2(hx, hy);
-                        ui.painter().circle_filled(hp, 5.5, ACCENT_RED);
-                        ui.painter().circle_stroke(hp, 5.5, Stroke::new(1.5_f32, Color32::WHITE));
+                        let pts = vec![
+                            hp,
+                            hp + egui::vec2(0.0, 18.0),
+                            hp + egui::vec2(4.5, 13.5),
+                            hp + egui::vec2(8.0, 20.0),
+                            hp + egui::vec2(10.5, 18.8),
+                            hp + egui::vec2(7.0, 12.2),
+                            hp + egui::vec2(13.0, 12.0),
+                        ];
+                        ui.painter().add(egui::Shape::convex_polygon(
+                            pts.clone(),
+                            ACCENT_RED,
+                            Stroke::new(1.5_f32, Color32::WHITE),
+                        ));
                     }
-                    // Draw distinct blue viewer cursor ring (separate from host OS cursor)
+                    // Draw distinct Viewer cursor as a crisp arrow pointer (blue fill, white border)
                     if self.is_caller && self.mode == ConnectMode::Desktop && img_rect.width() > 1.0 {
                         if let Some((xn, yn)) = self.viewer_cursor_norm {
                             let cx = img_rect.left() + (xn as f32) * img_rect.width();
                             let cy = img_rect.top() + (yn as f32) * img_rect.height();
                             let p = egui::pos2(cx, cy);
-                            let painter = ui.painter();
-                            painter.circle_stroke(p, 7.0, Stroke::new(2.0_f32, Color32::from_rgb(59, 130, 246)));
-                            painter.circle_filled(p, 2.5, Color32::WHITE);
+                            let pts = vec![
+                                p,
+                                p + egui::vec2(0.0, 16.0),
+                                p + egui::vec2(4.0, 12.0),
+                                p + egui::vec2(7.0, 18.0),
+                                p + egui::vec2(9.2, 16.8),
+                                p + egui::vec2(6.2, 11.0),
+                                p + egui::vec2(11.5, 10.8),
+                            ];
+                            ui.painter().add(egui::Shape::convex_polygon(
+                                pts,
+                                Color32::from_rgb(59, 130, 246),
+                                Stroke::new(1.5_f32, Color32::WHITE),
+                            ));
                         }
                     }
                 } else {
