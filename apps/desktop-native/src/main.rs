@@ -343,7 +343,8 @@ impl DeskStreamNativeApp {
             ui.add_space(6.0);
             self.nav_button(ui, NavTab::About, "  About");
 
-            ui.add_space(16.0);
+            let remaining = (ui.available_height() - 125.0).max(16.0);
+            ui.add_space(remaining);
             ui.with_layout(Layout::bottom_up(Align::LEFT), |ui| {
                 let navy = Color32::from_rgb(15, 23, 62);
                 card_frame().inner_margin(Margin::same(12.0)).show(ui, |ui| {
