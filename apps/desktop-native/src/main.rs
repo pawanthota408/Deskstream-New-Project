@@ -783,7 +783,44 @@ impl DeskStreamNativeApp {
                     }
                     6 => {
                         ui.label(RichText::new("Account & License").size(18.0).strong().color(navy));
-                        ui.label(RichText::new("Sign in to your DeskStream account and manage your license key.").size(12.0).color(TEXT_MUTED));
+                        ui.label(RichText::new("View your assigned plan, sign in or sign up, and activate a Premium license key.").size(12.0).color(TEXT_MUTED));
+                        ui.add_space(12.0);
+                        // Assigned Plan card (always visible, even on Free plan without login)
+                        let plan_name = if self.license_active { "Premium Plan" } else { "Free Plan" };
+                        let plan_note = if self.license_active {
+                            "License activated · Full remote desktop features unlocked"
+                        } else {
+                            "Active without login · Sign in and activate a license key for Premium features"
+                        };
+                        let plan_bg = if self.license_active {
+                            Color32::from_rgb(240, 253, 244)
+                        } else {
+                            Color32::from_rgb(248, 250, 252)
+                        };
+                        let plan_border = if self.license_active {
+                            Color32::from_rgb(187, 247, 208)
+                        } else {
+                            BORDER_LIGHT
+                        };
+                        Frame::none()
+                            .fill(plan_bg)
+                            .stroke(Stroke::new(1.0_f32, plan_border))
+                            .rounding(Rounding::same(8.0))
+                            .inner_margin(Margin::same(12.0))
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.vertical(|ui| {
+                                        ui.label(RichText::new("Assigned Plan").size(11.5).color(TEXT_MUTED));
+                                        ui.label(
+                                            RichText::new(plan_name)
+                                                .strong()
+                                                .size(16.0)
+                                                .color(if self.license_active { GREEN_OK } else { navy }),
+                                        );
+                                        ui.label(RichText::new(plan_note).size(11.5).color(TEXT_MUTED));
+                                    });
+                                });
+                            });
                         ui.add_space(14.0);
                         if let Some(email) = self.account_signed_in_email.clone() {
                             Frame::none()
@@ -802,53 +839,63 @@ impl DeskStreamNativeApp {
                                         });
                                     });
                                 });
+                            ui.add_space(16.0);
+                            ui.separator();
+                            ui.add_space(12.0);
+                            ui.label(RichText::new("License Activation").strong().size(13.5).color(TEXT_DARK));
+                            ui.add_space(4.0);
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("Status:").color(TEXT_MUTED));
+                                if self.license_active {
+                                    ui.label(RichText::new("Active").strong().color(GREEN_OK));
+                                } else {
+                                    ui.label(RichText::new("Not Activated").strong().color(ACCENT_RED));
+                                }
+                            });
+                            ui.add_space(6.0);
+                            ui.horizontal(|ui| {
+                                ui.add(egui::TextEdit::singleline(&mut self.license_key_input).hint_text("Enter license key (e.g. DS-XXXX-XXXX-XXXX)").desired_width(280.0));
+                                if ui.add(egui::Button::new(RichText::new("Activate").strong().color(Color32::WHITE)).fill(ACCENT_RED).rounding(Rounding::same(6.0)).min_size(Vec2::new(90.0, 28.0))).clicked() {
+                                    let key = self.license_key_input.trim().to_string();
+                                    if key.len() >= 8 {
+                                        self.license_active = true;
+                                        self.license_status_msg = Some("License activated successfully.".to_string());
+                                        self.save_settings_to_disk();
+                                    } else {
+                                        self.license_active = false;
+                                        self.license_status_msg = Some("Enter a valid license key (at least 8 characters).".to_string());
+                                    }
+                                }
+                            });
+                            if let Some(msg) = &self.license_status_msg {
+                                ui.add_space(4.0);
+                                ui.label(RichText::new(msg).size(12.0).color(if self.license_active { GREEN_OK } else { ACCENT_RED }));
+                            }
                         } else {
                             ui.label(RichText::new("Account Login").strong().size(13.5).color(TEXT_DARK));
                             ui.add_space(4.0);
                             ui.add(egui::TextEdit::singleline(&mut self.account_email_input).hint_text("Email address").desired_width(280.0));
                             ui.add_space(4.0);
                             ui.add(egui::TextEdit::singleline(&mut self.account_password_input).password(true).hint_text("Password").desired_width(280.0));
-                            ui.add_space(6.0);
-                            if ui.add(egui::Button::new(RichText::new("Sign In").strong().color(Color32::WHITE)).fill(navy).rounding(Rounding::same(6.0)).min_size(Vec2::new(100.0, 30.0))).clicked() {
-                                let email = self.account_email_input.trim().to_string();
-                                if email.contains('@') && !self.account_password_input.is_empty() {
-                                    self.account_signed_in_email = Some(email);
-                                    self.account_password_input.clear();
-                                    self.save_settings_to_disk();
+                            ui.add_space(8.0);
+                            ui.horizontal(|ui| {
+                                if ui.add(egui::Button::new(RichText::new("Sign In").strong().color(Color32::WHITE)).fill(navy).rounding(Rounding::same(6.0)).min_size(Vec2::new(100.0, 32.0))).clicked() {
+                                    let email = self.account_email_input.trim().to_string();
+                                    if email.contains('@') && !self.account_password_input.is_empty() {
+                                        self.account_signed_in_email = Some(email);
+                                        self.account_password_input.clear();
+                                        self.save_settings_to_disk();
+                                    }
                                 }
-                            }
-                        }
-                        ui.add_space(16.0);
-                        ui.separator();
-                        ui.add_space(12.0);
-                        ui.label(RichText::new("License Activation").strong().size(13.5).color(TEXT_DARK));
-                        ui.add_space(4.0);
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new("Status:").color(TEXT_MUTED));
-                            if self.license_active {
-                                ui.label(RichText::new("Active").strong().color(GREEN_OK));
-                            } else {
-                                ui.label(RichText::new("Not Activated").strong().color(ACCENT_RED));
-                            }
-                        });
-                        ui.add_space(6.0);
-                        ui.horizontal(|ui| {
-                            ui.add(egui::TextEdit::singleline(&mut self.license_key_input).hint_text("Enter license key (e.g. DS-XXXX-XXXX-XXXX)").desired_width(280.0));
-                            if ui.add(egui::Button::new(RichText::new("Activate").strong().color(Color32::WHITE)).fill(ACCENT_RED).rounding(Rounding::same(6.0)).min_size(Vec2::new(90.0, 28.0))).clicked() {
-                                let key = self.license_key_input.trim().to_string();
-                                if key.len() >= 8 {
-                                    self.license_active = true;
-                                    self.license_status_msg = Some("License activated successfully.".to_string());
-                                    self.save_settings_to_disk();
-                                } else {
-                                    self.license_active = false;
-                                    self.license_status_msg = Some("Enter a valid license key (at least 8 characters).".to_string());
+                                ui.add_space(8.0);
+                                if ui.add(egui::Button::new(RichText::new("Sign Up").strong().color(Color32::WHITE)).fill(ACCENT_RED).rounding(Rounding::same(6.0)).min_size(Vec2::new(100.0, 32.0))).clicked() {
+                                    let _ = std::process::Command::new("cmd")
+                                        .args(["/C", "start", "", "https://friendssoftwaresolutions.in/DeskStream/register.php"])
+                                        .spawn();
                                 }
-                            }
-                        });
-                        if let Some(msg) = &self.license_status_msg {
-                            ui.add_space(4.0);
-                            ui.label(RichText::new(msg).size(12.0).color(if self.license_active { GREEN_OK } else { ACCENT_RED }));
+                            });
+                            ui.add_space(10.0);
+                            ui.label(RichText::new("Sign in or sign up to unlock License Key activation.").size(12.0).color(TEXT_MUTED));
                         }
                     }
                     _ => {
