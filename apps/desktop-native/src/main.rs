@@ -1035,60 +1035,119 @@ impl DeskStreamNativeApp {
                             ui.label(RichText::new("No active plans found in database.").size(12.5).color(TEXT_MUTED));
                         }
                         let plans_snapshot = self.remote_plans.clone();
-                        for p in &plans_snapshot {
-                            let is_sel = self.selected_plan_slug.as_deref() == Some(p.slug.as_str());
-                            let price_label = if p.price <= 0.0 {
-                                "Rs. 0".to_string()
+                        if !plans_snapshot.is_empty() {
+                            let n = plans_snapshot.len();
+                            ui.columns(n, |cols| {
+                                for (i, p) in plans_snapshot.iter().enumerate() {
+                                    let is_sel = self.selected_plan_slug.as_deref() == Some(p.slug.as_str());
+                                    let is_active_card = self.license_active && is_sel;
+                                    let price_label = if p.price <= 0.0 {
+                                        "Rs. 0".to_string()
+                                    } else {
+                                        format!("Rs. {:.0}", p.price)
+                                    };
+                                    let dur_label = if p.duration_days <= 0 {
+                                        "/ lifetime".to_string()
+                                    } else {
+                                        format!("/ {} days", p.duration_days)
+                                    };
+                                    let border = if is_active_card {
+                                        GREEN_OK
+                                    } else if is_sel || p.slug == "enterprise" {
+                                        ACCENT_RED
+                                    } else {
+                                        BORDER_LIGHT
+                                    };
+                                    let bg = Color32::WHITE;
+                                    Frame::none()
+                                        .fill(bg)
+                                        .stroke(Stroke::new(if is_sel || is_active_card { 2.0_f32 } else { 1.0_f32 }, border))
+                                        .rounding(Rounding::same(10.0))
+                                        .inner_margin(Margin::same(14.0))
+                                        .show(&mut cols[i], |ui| {
+                                            ui.vertical_centered(|ui| {
+                                                if is_active_card {
+                                                    ui.label(RichText::new("ACTIVE").size(10.5).strong().color(GREEN_OK));
+                                                } else if p.slug == "enterprise" {
+                                                    ui.label(RichText::new("RECOMMENDED").size(10.5).strong().color(ACCENT_RED));
+                                                } else {
+                                                    ui.add_space(13.0);
+                                                }
+                                                ui.add_space(4.0);
+                                                ui.label(RichText::new(&p.name).strong().size(14.5).color(navy));
+                                                ui.add_space(6.0);
+                                                ui.label(RichText::new(&price_label).strong().size(26.0).color(navy));
+                                                ui.label(RichText::new(&dur_label).size(11.0).color(TEXT_MUTED));
+                                                ui.add_space(10.0);
+                                                ui.separator();
+                                                ui.add_space(8.0);
+                                            });
+                                            let bullets: Vec<&str> = if p.slug == "free" {
+                                                vec!["Remote desktop access", "No login required", "Standard quality"]
+                                            } else if p.slug == "welcome-plan" {
+                                                vec!["Full remote control", "Audio & file transfer", "Screen recording"]
+                                            } else {
+                                                vec!["Full control & recording", "Up to 10 devices", "Priority support"]
+                                            };
+                                            for b in bullets {
+                                                ui.label(RichText::new(format!("✓  {b}")).size(11.5).color(TEXT_DARK));
+                                                ui.add_space(3.0);
+                                            }
+                                            ui.add_space(12.0);
+                                            ui.vertical_centered(|ui| {
+                                                if is_active_card {
+                                                    ui.label(RichText::new("Activated").strong().size(12.5).color(GREEN_OK));
+                                                } else if p.slug == "free" {
+                                                    ui.label(RichText::new("Default Plan").strong().size(12.0).color(GREEN_OK));
+                                                } else if ui.add(
+                                                    egui::Button::new(RichText::new("Select Plan").strong().size(12.0).color(Color32::WHITE))
+                                                        .fill(if p.slug == "enterprise" { ACCENT_RED } else { navy })
+                                                        .rounding(Rounding::same(6.0))
+                                                        .min_size(Vec2::new(115.0, 30.0)),
+                                                ).clicked() {
+                                                    self.selected_plan_slug = Some(p.slug.clone());
+                                                    self.selected_plan_label = format!("{} — {price_label}", p.name);
+                                                    self.payment_confirmed = false;
+                                                    if self.account_signed_in_email.is_none() {
+                                                        self.return_to_plans = true;
+                                                        self.account_auth_msg = Some(("Please sign in or create an account first to purchase this plan.".to_string(), true));
+                                                        self.settings_tab = 6;
+                                                    } else {
+                                                        self.license_status_msg = None;
+                                                    }
+                                                }
+                                            });
+                                        });
+                                }
+                            });
+                        }
+                        if self.license_active {
+                            ui.add_space(14.0);
+                            let active_name = if self.selected_plan_label.trim().is_empty() {
+                                "Your Plan".to_string()
                             } else {
-                                format!("Rs. {:.2}", p.price)
-                            };
-                            let dur_label = if p.duration_days <= 0 {
-                                "Unlimited".to_string()
-                            } else {
-                                format!("{} days", p.duration_days)
-                            };
-                            let sub = if p.description.trim().is_empty() {
-                                format!("{dur_label} · Eligible: {}", p.eligible_for)
-                            } else {
-                                format!("{dur_label} · {}", p.description.trim())
+                                self.selected_plan_label
+                                    .split('—')
+                                    .next()
+                                    .unwrap_or("Your Plan")
+                                    .trim()
+                                    .to_string()
                             };
                             Frame::none()
-                                .fill(if is_sel { Color32::from_rgb(254, 242, 242) } else { Color32::from_rgb(248, 250, 252) })
-                                .stroke(Stroke::new(1.0_f32, if is_sel { ACCENT_RED } else { BORDER_LIGHT }))
+                                .fill(Color32::from_rgb(240, 253, 244))
+                                .stroke(Stroke::new(1.0_f32, Color32::from_rgb(187, 247, 208)))
                                 .rounding(Rounding::same(8.0))
-                                .inner_margin(Margin::same(12.0))
+                                .inner_margin(Margin::same(14.0))
                                 .show(ui, |ui| {
-                                    ui.horizontal(|ui| {
-                                        ui.vertical(|ui| {
-                                            ui.label(RichText::new(format!("{}  —  {price_label}", p.name)).strong().size(13.5).color(navy));
-                                            ui.label(RichText::new(sub).size(11.5).color(TEXT_MUTED));
-                                        });
-                                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                            if p.slug == "free" {
-                                                ui.label(RichText::new("Default Plan").size(11.5).color(GREEN_OK));
-                                            } else if ui.add(
-                                                egui::Button::new(RichText::new("Select Plan").strong().color(Color32::WHITE))
-                                                    .fill(ACCENT_RED)
-                                                    .rounding(Rounding::same(6.0))
-                                                    .min_size(Vec2::new(100.0, 28.0)),
-                                            ).clicked() {
-                                                self.selected_plan_slug = Some(p.slug.clone());
-                                                self.selected_plan_label = format!("{} — {price_label}", p.name);
-                                                self.payment_confirmed = false;
-                                                if self.account_signed_in_email.is_none() {
-                                                    self.return_to_plans = true;
-                                                    self.account_auth_msg = Some(("Please sign in or create an account first to purchase this plan.".to_string(), true));
-                                                    self.settings_tab = 6;
-                                                } else {
-                                                    self.license_status_msg = None;
-                                                }
-                                            }
-                                        });
-                                    });
+                                    ui.label(RichText::new(format!("✓  {active_name} is Activated")).strong().size(15.0).color(GREEN_OK));
+                                    ui.add_space(4.0);
+                                    ui.label(
+                                        RichText::new(format!("License Number: {}", self.license_key_input.trim()))
+                                            .size(13.0)
+                                            .color(TEXT_DARK),
+                                    );
                                 });
-                            ui.add_space(6.0);
-                        }
-                        if let Some(slug) = self.selected_plan_slug.clone() {
+                        } else if let Some(slug) = self.selected_plan_slug.clone() {
                             if self.account_signed_in_email.is_some() {
                                 ui.add_space(10.0);
                                 ui.separator();
