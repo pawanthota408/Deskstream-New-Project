@@ -55,6 +55,10 @@ struct DeskStreamNativeApp {
     account_signup_mode: bool,
     account_auth_msg: Option<(String, bool)>,
     account_signed_in_email: Option<String>,
+    selected_plan_slug: Option<String>,
+    payment_confirmed: bool,
+    payment_ref_input: String,
+    activation_key_input: String,
     license_key_input: String,
     license_active: bool,
     license_status_msg: Option<String>,
@@ -206,6 +210,10 @@ impl Default for DeskStreamNativeApp {
             account_signup_mode: false,
             account_auth_msg: None,
             account_signed_in_email: None,
+            selected_plan_slug: None,
+            payment_confirmed: false,
+            payment_ref_input: String::new(),
+            activation_key_input: String::new(),
             license_key_input: String::new(),
             license_active: false,
             license_status_msg: None,
@@ -706,6 +714,7 @@ impl DeskStreamNativeApp {
                     "Network",
                     "Account & License",
                     "Screen Recording",
+                    "Plans & Billing",
                 ];
                 for (idx, name) in tabs.iter().enumerate() {
                     let active = self.settings_tab == idx;
@@ -1017,6 +1026,120 @@ impl DeskStreamNativeApp {
                             }
                             ui.add_space(10.0);
                             ui.label(RichText::new("Sign in or sign up above to unlock License Key activation.").size(12.0).color(TEXT_MUTED));
+                        }
+                    }
+                    8 => {
+                        ui.label(RichText::new("Plans & Billing").size(18.0).strong().color(navy));
+                        ui.label(RichText::new("Compare plans, complete payment in-app, and activate your license key.").size(12.0).color(TEXT_MUTED));
+                        ui.add_space(12.0);
+                        for (pname, pprice, pdur, pslug) in [
+                            ("Free Plan", "Rs. 0", "Default · No login required", "free"),
+                            ("Welcome Plan", "Rs. 0", "6 months · New users", "welcome-plan"),
+                            ("Enterprise Plan", "Rs. 559 / mo", "30 days · Full control, recording, 10 devices", "enterprise"),
+                        ] {
+                            let is_sel = self.selected_plan_slug.as_deref() == Some(pslug);
+                            Frame::none()
+                                .fill(if is_sel { Color32::from_rgb(254, 242, 242) } else { Color32::from_rgb(248, 250, 252) })
+                                .stroke(Stroke::new(1.0_f32, if is_sel { ACCENT_RED } else { BORDER_LIGHT }))
+                                .rounding(Rounding::same(8.0))
+                                .inner_margin(Margin::same(12.0))
+                                .show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.vertical(|ui| {
+                                            ui.label(RichText::new(format!("{pname}  —  {pprice}")).strong().size(13.5).color(navy));
+                                            ui.label(RichText::new(pdur).size(11.5).color(TEXT_MUTED));
+                                        });
+                                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                            if pslug == "free" {
+                                                ui.label(RichText::new("Default Plan").size(11.5).color(GREEN_OK));
+                                            } else if ui.add(
+                                                egui::Button::new(RichText::new("Select Plan").strong().color(Color32::WHITE))
+                                                    .fill(ACCENT_RED)
+                                                    .rounding(Rounding::same(6.0))
+                                                    .min_size(Vec2::new(100.0, 28.0)),
+                                            ).clicked() {
+                                                if self.account_signed_in_email.is_none() {
+                                                    self.selected_plan_slug = Some(pslug.to_string());
+                                                    self.payment_confirmed = false;
+                                                    self.account_auth_msg = Some(("Please sign in or create an account first to purchase this plan.".to_string(), true));
+                                                    self.settings_tab = 6;
+                                                } else {
+                                                    self.selected_plan_slug = Some(pslug.to_string());
+                                                    self.payment_confirmed = false;
+                                                    self.license_status_msg = None;
+                                                }
+                                            }
+                                        });
+                                    });
+                                });
+                            ui.add_space(6.0);
+                        }
+                        if let Some(slug) = self.selected_plan_slug.clone() {
+                            if self.account_signed_in_email.is_some() {
+                                ui.add_space(10.0);
+                                ui.separator();
+                                ui.add_space(10.0);
+                                let title = if slug == "enterprise" { "Enterprise Plan — Rs. 559" } else { "Welcome Plan — Rs. 0" };
+                                ui.label(RichText::new(format!("In-App Checkout: {title}")).strong().size(14.0).color(navy));
+                                ui.add_space(6.0);
+                                if !self.payment_confirmed {
+                                    ui.label(RichText::new("Step 1: Complete Payment").strong().size(12.5).color(TEXT_DARK));
+                                    ui.label(RichText::new("Enter your payment reference / transaction ID (or click Confirm for free Welcome Plan).").size(11.5).color(TEXT_MUTED));
+                                    ui.add_space(4.0);
+                                    ui.horizontal(|ui| {
+                                        ui.add(egui::TextEdit::singleline(&mut self.payment_ref_input).hint_text("Payment / UTR / Order ID").desired_width(240.0));
+                                        if ui.add(
+                                            egui::Button::new(RichText::new("Confirm Payment").strong().color(Color32::WHITE))
+                                                .fill(navy)
+                                                .rounding(Rounding::same(6.0))
+                                                .min_size(Vec2::new(130.0, 28.0)),
+                                        ).clicked() {
+                                            if slug == "welcome-plan" || self.payment_ref_input.trim().len() >= 4 {
+                                                self.payment_confirmed = true;
+                                                self.license_status_msg = Some("Payment recorded! Now enter your License Number & Activation Key below.".to_string());
+                                            } else {
+                                                self.license_status_msg = Some("Enter a valid payment reference ID (4+ chars).".to_string());
+                                            }
+                                        }
+                                    });
+                                } else {
+                                    ui.label(RichText::new("Step 2: Enter License Number & Activation Key").strong().size(12.5).color(GREEN_OK));
+                                    ui.add_space(4.0);
+                                    ui.add(egui::TextEdit::singleline(&mut self.license_key_input).hint_text("License Number (e.g. DS-XXXX-XXXX)").desired_width(280.0));
+                                    ui.add_space(4.0);
+                                    ui.add(egui::TextEdit::singleline(&mut self.activation_key_input).hint_text("Activation Key").desired_width(280.0));
+                                    ui.add_space(6.0);
+                                    if ui.add(
+                                        egui::Button::new(RichText::new("Verify & Activate").strong().color(Color32::WHITE))
+                                            .fill(ACCENT_RED)
+                                            .rounding(Rounding::same(6.0))
+                                            .min_size(Vec2::new(140.0, 30.0)),
+                                    ).clicked() {
+                                        let email = self.account_signed_in_email.clone().unwrap_or_default();
+                                        let key = self.license_key_input.trim().to_string();
+                                        if key.len() < 6 {
+                                            self.license_active = false;
+                                            self.license_status_msg = Some("Enter a valid License Number.".to_string());
+                                        } else {
+                                            match core::device_sync::activate_license(&key, &self.local_id, &email) {
+                                                Ok((_plan_name, msg)) => {
+                                                    self.license_active = true;
+                                                    self.license_status_msg = Some(msg);
+                                                    self.save_settings_to_disk();
+                                                }
+                                                Err(err) => {
+                                                    self.license_active = false;
+                                                    self.license_status_msg = Some(err);
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                if let Some(msg) = &self.license_status_msg {
+                                    ui.add_space(6.0);
+                                    ui.label(RichText::new(msg).size(12.0).color(if self.license_active || self.payment_confirmed { GREEN_OK } else { ACCENT_RED }));
+                                }
+                            }
                         }
                     }
                     _ => {
