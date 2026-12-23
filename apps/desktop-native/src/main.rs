@@ -202,6 +202,15 @@ impl Default for DeskStreamNativeApp {
         let (chat_in_tx, chat_in_rx) = std::sync::mpsc::channel();
         platform::kbd_hook::start_hook();
         core::device_sync::spawn_device_sync(local_id.clone(), local_alias.clone());
+        let saved_json: Option<serde_json::Value> = std::env::var("LOCALAPPDATA")
+            .ok()
+            .and_then(|b| std::fs::read_to_string(std::path::PathBuf::from(b).join("Deskstream").join("native_settings.json")).ok())
+            .and_then(|s| serde_json::from_str(&s).ok());
+        let saved_email = saved_json.as_ref().and_then(|v| v.get("account_email")).and_then(|x| x.as_str()).map(|s| s.to_string()).filter(|s| !s.is_empty());
+        let saved_lic_key = saved_json.as_ref().and_then(|v| v.get("license_key")).and_then(|x| x.as_str()).unwrap_or("").to_string();
+        let saved_lic_active = saved_json.as_ref().and_then(|v| v.get("license_active")).and_then(|x| x.as_bool()).unwrap_or(false);
+        let saved_plan_slug = saved_json.as_ref().and_then(|v| v.get("selected_plan_slug")).and_then(|x| x.as_str()).map(|s| s.to_string()).filter(|s| !s.is_empty());
+        let saved_plan_label = saved_json.as_ref().and_then(|v| v.get("selected_plan_label")).and_then(|x| x.as_str()).unwrap_or("").to_string();
         Self {
             tab: NavTab::NewSession,
             settings_tab: 0,
@@ -214,18 +223,18 @@ impl Default for DeskStreamNativeApp {
             account_name_input: String::new(),
             account_signup_mode: false,
             account_auth_msg: None,
-            account_signed_in_email: None,
+            account_signed_in_email: saved_email,
             return_to_plans: false,
-            selected_plan_slug: None,
-            selected_plan_label: String::new(),
+            selected_plan_slug: saved_plan_slug,
+            selected_plan_label: saved_plan_label,
             remote_plans: Vec::new(),
             plans_loaded: false,
             plans_error: None,
             payment_confirmed: false,
             payment_ref_input: String::new(),
             activation_key_input: String::new(),
-            license_key_input: String::new(),
-            license_active: false,
+            license_key_input: saved_lic_key,
+            license_active: saved_lic_active,
             license_status_msg: None,
             rec_enabled: true,
             rec_use_custom_path: false,
@@ -448,6 +457,8 @@ impl DeskStreamNativeApp {
             "account_email": self.account_signed_in_email,
             "license_key": self.license_key_input,
             "license_active": self.license_active,
+            "selected_plan_slug": self.selected_plan_slug,
+            "selected_plan_label": self.selected_plan_label,
         });
         let _ = std::fs::write(dir.join("native_settings.json"), json.to_string());
     }
