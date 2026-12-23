@@ -1097,6 +1097,8 @@ impl DeskStreamNativeApp {
                                             ui.vertical_centered(|ui| {
                                                 if is_active_card {
                                                     ui.label(RichText::new("Activated").strong().size(12.5).color(GREEN_OK));
+                                                } else if self.license_active {
+                                                    ui.label(RichText::new("Plan Active").size(11.5).color(TEXT_MUTED));
                                                 } else if p.slug == "free" {
                                                     ui.label(RichText::new("Default Plan").strong().size(12.0).color(GREEN_OK));
                                                 } else if ui.add(

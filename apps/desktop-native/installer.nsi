@@ -1,7 +1,7 @@
 !include "MUI2.nsh"
 
 Name "DeskStream Native"
-OutFile "DeskStream-Native-1.2.5-Setup.exe"
+OutFile "DeskStream-Native-1.2.6-Setup.exe"
 !define MUI_ICON "assets\icon.ico"
 !define MUI_UNICON "assets\icon.ico"
 InstallDir "$LOCALAPPDATA\Programs\DeskStream Native"
@@ -17,6 +17,16 @@ RequestExecutionLevel user
 !insertmacro MUI_UNPAGE_INSTFILES
 
 !insertmacro MUI_LANGUAGE "English"
+
+Function .onInit
+  IfFileExists "$INSTDIR\deskstream-native.exe" 0 not_installed
+    MessageBox MB_YESNOCANCEL|MB_ICONQUESTION "DeskStream Native is already installed.$\r$\n$\r$\nClick YES to UPDATE (keeps your Login & License Key).$\r$\nClick NO to UNINSTALL the previous version first.$\r$\nClick CANCEL to exit." IDYES done_init IDNO do_uninstall
+    Abort
+  do_uninstall:
+    ExecWait '"$INSTDIR\Uninstall.exe" _?=$INSTDIR'
+  done_init:
+  not_installed:
+FunctionEnd
 
 Section "Install"
   SetOutPath "$INSTDIR"
