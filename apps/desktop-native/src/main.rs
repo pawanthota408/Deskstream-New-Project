@@ -1050,25 +1050,37 @@ impl DeskStreamNativeApp {
                                 ui.label(RichText::new(format!("In-App Checkout: {title}")).strong().size(14.0).color(navy));
                                 ui.add_space(6.0);
                                 if !self.payment_confirmed {
-                                    ui.label(RichText::new("Step 1: Complete Payment").strong().size(12.5).color(TEXT_DARK));
-                                    ui.label(RichText::new("Enter your payment reference / transaction ID (or click Confirm for free Welcome Plan).").size(11.5).color(TEXT_MUTED));
-                                    ui.add_space(4.0);
-                                    ui.horizontal(|ui| {
-                                        ui.add(egui::TextEdit::singleline(&mut self.payment_ref_input).hint_text("Payment / UTR / Order ID").desired_width(240.0));
-                                        if ui.add(
-                                            egui::Button::new(RichText::new("Confirm Payment").strong().color(Color32::WHITE))
-                                                .fill(navy)
-                                                .rounding(Rounding::same(6.0))
-                                                .min_size(Vec2::new(130.0, 28.0)),
-                                        ).clicked() {
-                                            if slug == "welcome-plan" || self.payment_ref_input.trim().len() >= 4 {
+                                    if slug == "welcome-plan" {
+                                        self.payment_confirmed = true;
+                                    } else {
+                                        ui.label(RichText::new("Step 1: Complete Payment via Razorpay").strong().size(12.5).color(TEXT_DARK));
+                                        ui.label(RichText::new("Click below to pay securely with UPI, Card, or Netbanking. Your License Key will be emailed immediately after payment.").size(11.5).color(TEXT_MUTED));
+                                        ui.add_space(6.0);
+                                        ui.horizontal(|ui| {
+                                            if ui.add(
+                                                egui::Button::new(RichText::new("Pay with Razorpay").strong().color(Color32::WHITE))
+                                                    .fill(ACCENT_RED)
+                                                    .rounding(Rounding::same(6.0))
+                                                    .min_size(Vec2::new(150.0, 32.0)),
+                                            ).clicked() {
+                                                let dev_clean: String = self.local_id.chars().filter(|c| c.is_ascii_digit()).collect();
+                                                let email_q = self.account_signed_in_email.clone().unwrap_or_default();
+                                                let url = format!(
+                                                    "https://friendssoftwaresolutions.in/DeskStream/api/payments/razorpay_checkout.php?plan={slug}&device_id={dev_clean}&email={email_q}"
+                                                );
+                                                let _ = std::process::Command::new("cmd")
+                                                    .args(["/C", "start", "", &url])
+                                                    .spawn();
                                                 self.payment_confirmed = true;
-                                                self.license_status_msg = Some("Payment recorded! Now enter your License Number & Activation Key below.".to_string());
-                                            } else {
-                                                self.license_status_msg = Some("Enter a valid payment reference ID (4+ chars).".to_string());
+                                                self.license_status_msg = Some("Razorpay opened! After completing payment, enter your emailed License Key below.".to_string());
                                             }
-                                        }
-                                    });
+                                            ui.add_space(8.0);
+                                            if ui.button("I already have a License Key").clicked() {
+                                                self.payment_confirmed = true;
+                                                self.license_status_msg = None;
+                                            }
+                                        });
+                                    }
                                 } else {
                                     ui.label(RichText::new("Step 2: Enter License Number & Activation Key").strong().size(12.5).color(GREEN_OK));
                                     ui.add_space(4.0);
