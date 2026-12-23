@@ -55,6 +55,7 @@ struct DeskStreamNativeApp {
     account_signup_mode: bool,
     account_auth_msg: Option<(String, bool)>,
     account_signed_in_email: Option<String>,
+    return_to_plans: bool,
     selected_plan_slug: Option<String>,
     payment_confirmed: bool,
     payment_ref_input: String,
@@ -210,6 +211,7 @@ impl Default for DeskStreamNativeApp {
             account_signup_mode: false,
             account_auth_msg: None,
             account_signed_in_email: None,
+            return_to_plans: false,
             selected_plan_slug: None,
             payment_confirmed: false,
             payment_ref_input: String::new(),
@@ -894,50 +896,6 @@ impl DeskStreamNativeApp {
                                 ui.add_space(4.0);
                                 ui.label(RichText::new(msg).size(12.0).color(if self.license_active { GREEN_OK } else { ACCENT_RED }));
                             }
-                            ui.add_space(16.0);
-                            ui.separator();
-                            ui.add_space(10.0);
-                            ui.label(RichText::new("Available Plans").strong().size(13.5).color(TEXT_DARK));
-                            ui.label(RichText::new("Select a plan to complete payment. Your license key will be emailed after payment.").size(11.5).color(TEXT_MUTED));
-                            ui.add_space(8.0);
-                            let dev_clean: String = self.local_id.chars().filter(|c| c.is_ascii_digit()).collect();
-                            for (pname, pprice, pdur, pslug) in [
-                                ("Free Plan", "Rs. 0", "Default · No login required", "free"),
-                                ("Welcome Plan", "Rs. 0", "6 months · New users", "welcome-plan"),
-                                ("Enterprise Plan", "Rs. 559 / mo", "30 days · Full control, recording, 10 devices", "enterprise"),
-                            ] {
-                                Frame::none()
-                                    .fill(Color32::from_rgb(248, 250, 252))
-                                    .stroke(Stroke::new(1.0_f32, BORDER_LIGHT))
-                                    .rounding(Rounding::same(8.0))
-                                    .inner_margin(Margin::same(10.0))
-                                    .show(ui, |ui| {
-                                        ui.horizontal(|ui| {
-                                            ui.vertical(|ui| {
-                                                ui.label(RichText::new(format!("{pname}  —  {pprice}")).strong().size(13.0).color(navy));
-                                                ui.label(RichText::new(pdur).size(11.5).color(TEXT_MUTED));
-                                            });
-                                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                                if pslug != "free" {
-                                                    if ui.add(
-                                                        egui::Button::new(RichText::new("Select & Pay").strong().color(Color32::WHITE))
-                                                            .fill(ACCENT_RED)
-                                                            .rounding(Rounding::same(6.0))
-                                                            .min_size(Vec2::new(105.0, 28.0)),
-                                                    ).clicked() {
-                                                        let url = format!(
-                                                            "https://friendssoftwaresolutions.in/DeskStream/subscription.php?plan={pslug}&device_id={dev_clean}"
-                                                        );
-                                                        let _ = std::process::Command::new("cmd")
-                                                            .args(["/C", "start", "", &url])
-                                                            .spawn();
-                                                    }
-                                                }
-                                            });
-                                        });
-                                    });
-                                ui.add_space(6.0);
-                            }
                         } else {
                             ui.horizontal(|ui| {
                                 let login_active = !self.account_signup_mode;
@@ -986,6 +944,10 @@ impl DeskStreamNativeApp {
                                                 self.account_auth_msg = Some((format!("Account created · Plan: {plan}"), false));
                                                 self.account_signup_mode = false;
                                                 self.save_settings_to_disk();
+                                                if self.return_to_plans {
+                                                    self.return_to_plans = false;
+                                                    self.settings_tab = 8;
+                                                }
                                             }
                                             Err(err) => {
                                                 self.account_auth_msg = Some((err, true));
@@ -1010,6 +972,10 @@ impl DeskStreamNativeApp {
                                                 self.account_password_input.clear();
                                                 self.account_auth_msg = Some((format!("Signed in · Plan: {plan}"), false));
                                                 self.save_settings_to_disk();
+                                                if self.return_to_plans {
+                                                    self.return_to_plans = false;
+                                                    self.settings_tab = 8;
+                                                }
                                             }
                                             Err(err) => {
                                                 self.account_auth_msg = Some((err, true));
@@ -1061,6 +1027,7 @@ impl DeskStreamNativeApp {
                                                 if self.account_signed_in_email.is_none() {
                                                     self.selected_plan_slug = Some(pslug.to_string());
                                                     self.payment_confirmed = false;
+                                                    self.return_to_plans = true;
                                                     self.account_auth_msg = Some(("Please sign in or create an account first to purchase this plan.".to_string(), true));
                                                     self.settings_tab = 6;
                                                 } else {

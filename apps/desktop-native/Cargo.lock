@@ -1193,7 +1193,7 @@ checksum = "9e9de72ce2ad1f90dc62fa25f0f430ef85eb4b0d8fa0be4f30373bc40a21d28e"
 
 [[package]]
 name = "deskstream-native"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "audiopus",
  "bytes",
