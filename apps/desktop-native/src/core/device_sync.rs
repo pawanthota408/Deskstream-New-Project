@@ -94,14 +94,14 @@ fn post_register(device_id: &str, device_name: &str, mac: &str) {
 
 /// Calls Hostinger's native_auth.php to sign up or sign in AND link this device's system_id
 /// to the user so Device Owner & Owner Email update immediately in the Admin Portal.
-/// Returns Ok((email, plan_name)) or Err(error_message).
+/// Returns Ok((email, plan_name, plan_slug, license_active, license_key)) or Err(error_message).
 pub fn auth_request(
     mode: &str,
     name: &str,
     email: &str,
     password: &str,
     device_id: &str,
-) -> Result<(String, String), String> {
+) -> Result<(String, String, String, bool, String), String> {
     let clean_id: String = device_id.chars().filter(|c| c.is_ascii_digit()).collect();
     let payload = serde_json::json!({
         "mode": mode,
@@ -143,7 +143,21 @@ pub fn auth_request(
             .and_then(|v| v.as_str())
             .unwrap_or("Free Plan")
             .to_string();
-        Ok((user_email, plan_name))
+        let plan_slug = val
+            .get("plan_slug")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let lic_active = val
+            .get("license_active")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let lic_key = val
+            .get("license_key")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        Ok((user_email, plan_name, plan_slug, lic_active, lic_key))
     } else {
         let msg = val
             .get("message")

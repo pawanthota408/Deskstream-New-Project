@@ -946,9 +946,15 @@ impl DeskStreamNativeApp {
                                         self.account_auth_msg = Some(("Enter name, valid email, and password (6+ chars).".to_string(), true));
                                     } else {
                                         match core::device_sync::auth_request("signup", &name, &email, &pass, &self.local_id) {
-                                            Ok((user_email, plan)) => {
+                                            Ok((user_email, plan, slug, lic_active, lic_key)) => {
                                                 self.account_signed_in_email = Some(user_email);
                                                 self.account_password_input.clear();
+                                                if lic_active {
+                                                    self.license_active = true;
+                                                    self.license_key_input = lic_key;
+                                                    self.selected_plan_slug = Some(slug);
+                                                    self.selected_plan_label = plan.clone();
+                                                }
                                                 self.account_auth_msg = Some((format!("Account created · Plan: {plan}"), false));
                                                 self.account_signup_mode = false;
                                                 self.save_settings_to_disk();
@@ -975,9 +981,15 @@ impl DeskStreamNativeApp {
                                     let pass = self.account_password_input.clone();
                                     if email.contains('@') && !pass.is_empty() {
                                         match core::device_sync::auth_request("login", "", &email, &pass, &self.local_id) {
-                                            Ok((user_email, plan)) => {
+                                            Ok((user_email, plan, slug, lic_active, lic_key)) => {
                                                 self.account_signed_in_email = Some(user_email);
                                                 self.account_password_input.clear();
+                                                if lic_active {
+                                                    self.license_active = true;
+                                                    self.license_key_input = lic_key;
+                                                    self.selected_plan_slug = Some(slug);
+                                                    self.selected_plan_label = plan.clone();
+                                                }
                                                 self.account_auth_msg = Some((format!("Signed in · Plan: {plan}"), false));
                                                 self.save_settings_to_disk();
                                                 if self.return_to_plans {
