@@ -154,6 +154,56 @@ pub fn auth_request(
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct PlanInfo {
+    pub name: String,
+    pub slug: String,
+    pub price: f64,
+    pub duration_days: i64,
+    pub eligible_for: String,
+    pub description: String,
+}
+
+/// Fetches live active plans from Hostinger's database via api/subscriptions/plans.php.
+pub fn fetch_plans() -> Result<Vec<PlanInfo>, String> {
+    let mut cmd = Command::new("curl.exe");
+    cmd.args([
+        "-s",
+        "-m",
+        "10",
+        "https://friendssoftwaresolutions.in/DeskStream/api/subscriptions/plans.php",
+    ]);
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    let out = cmd.output().map_err(|e| format!("Network error: {e}"))?;
+    let body = String::from_utf8_lossy(&out.stdout);
+    let val: serde_json::Value = serde_json::from_str(&body)
+        .map_err(|_| "Could not load plans from server.".to_string())?;
+    let Some(arr) = val.get("plans").and_then(|v| v.as_array()) else {
+        return Err("No plans returned by server.".to_string());
+    };
+    let mut plans = Vec::new();
+    for p in arr {
+        let name = p.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        if name.is_empty() {
+            continue;
+        }
+        let slug = p.get("slug").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let price = p
+            .get("price")
+            .and_then(|v| v.as_f64().or_else(|| v.as_str().and_then(|s| s.parse().ok())))
+            .unwrap_or(0.0);
+        let duration_days = p
+            .get("duration_days")
+            .and_then(|v| v.as_i64().or_else(|| v.as_str().and_then(|s| s.parse().ok())))
+            .unwrap_or(0);
+        let eligible_for = p.get("eligible_for").and_then(|v| v.as_str()).unwrap_or("all").to_string();
+        let description = p.get("description").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        plans.push(PlanInfo { name, slug, price, duration_days, eligible_for, description });
+    }
+    Ok(plans)
+}
+
 /// Activates a license key against Hostinger's activate_license.php.
 /// Returns Ok((plan_name, message)) or Err(error_message).
 pub fn activate_license(

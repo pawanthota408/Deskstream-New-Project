@@ -57,6 +57,10 @@ struct DeskStreamNativeApp {
     account_signed_in_email: Option<String>,
     return_to_plans: bool,
     selected_plan_slug: Option<String>,
+    selected_plan_label: String,
+    remote_plans: Vec<core::device_sync::PlanInfo>,
+    plans_loaded: bool,
+    plans_error: Option<String>,
     payment_confirmed: bool,
     payment_ref_input: String,
     activation_key_input: String,
@@ -213,6 +217,10 @@ impl Default for DeskStreamNativeApp {
             account_signed_in_email: None,
             return_to_plans: false,
             selected_plan_slug: None,
+            selected_plan_label: String::new(),
+            remote_plans: Vec::new(),
+            plans_loaded: false,
+            plans_error: None,
             payment_confirmed: false,
             payment_ref_input: String::new(),
             activation_key_input: String::new(),
@@ -995,15 +1003,55 @@ impl DeskStreamNativeApp {
                         }
                     }
                     8 => {
-                        ui.label(RichText::new("Plans & Billing").size(18.0).strong().color(navy));
-                        ui.label(RichText::new("Compare plans, complete payment in-app, and activate your license key.").size(12.0).color(TEXT_MUTED));
+                        if !self.plans_loaded {
+                            self.plans_loaded = true;
+                            match core::device_sync::fetch_plans() {
+                                Ok(list) => {
+                                    self.remote_plans = list;
+                                    self.plans_error = None;
+                                }
+                                Err(e) => {
+                                    self.plans_error = Some(e);
+                                }
+                            }
+                        }
+                        ui.horizontal(|ui| {
+                            ui.vertical(|ui| {
+                                ui.label(RichText::new("Plans & Billing").size(18.0).strong().color(navy));
+                                ui.label(RichText::new("Live plans loaded directly from the server database.").size(12.0).color(TEXT_MUTED));
+                            });
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if ui.button("Refresh Plans").clicked() {
+                                    self.plans_loaded = false;
+                                }
+                            });
+                        });
                         ui.add_space(12.0);
-                        for (pname, pprice, pdur, pslug) in [
-                            ("Free Plan", "Rs. 0", "Default · No login required", "free"),
-                            ("Welcome Plan", "Rs. 0", "6 months · New users", "welcome-plan"),
-                            ("Enterprise Plan", "Rs. 559 / mo", "30 days · Full control, recording, 10 devices", "enterprise"),
-                        ] {
-                            let is_sel = self.selected_plan_slug.as_deref() == Some(pslug);
+                        if let Some(err) = &self.plans_error {
+                            ui.label(RichText::new(err).size(12.5).color(ACCENT_RED));
+                            ui.add_space(6.0);
+                        }
+                        if self.remote_plans.is_empty() && self.plans_error.is_none() {
+                            ui.label(RichText::new("No active plans found in database.").size(12.5).color(TEXT_MUTED));
+                        }
+                        let plans_snapshot = self.remote_plans.clone();
+                        for p in &plans_snapshot {
+                            let is_sel = self.selected_plan_slug.as_deref() == Some(p.slug.as_str());
+                            let price_label = if p.price <= 0.0 {
+                                "Rs. 0".to_string()
+                            } else {
+                                format!("Rs. {:.2}", p.price)
+                            };
+                            let dur_label = if p.duration_days <= 0 {
+                                "Unlimited".to_string()
+                            } else {
+                                format!("{} days", p.duration_days)
+                            };
+                            let sub = if p.description.trim().is_empty() {
+                                format!("{dur_label} · Eligible: {}", p.eligible_for)
+                            } else {
+                                format!("{dur_label} · {}", p.description.trim())
+                            };
                             Frame::none()
                                 .fill(if is_sel { Color32::from_rgb(254, 242, 242) } else { Color32::from_rgb(248, 250, 252) })
                                 .stroke(Stroke::new(1.0_f32, if is_sel { ACCENT_RED } else { BORDER_LIGHT }))
@@ -1012,11 +1060,11 @@ impl DeskStreamNativeApp {
                                 .show(ui, |ui| {
                                     ui.horizontal(|ui| {
                                         ui.vertical(|ui| {
-                                            ui.label(RichText::new(format!("{pname}  —  {pprice}")).strong().size(13.5).color(navy));
-                                            ui.label(RichText::new(pdur).size(11.5).color(TEXT_MUTED));
+                                            ui.label(RichText::new(format!("{}  —  {price_label}", p.name)).strong().size(13.5).color(navy));
+                                            ui.label(RichText::new(sub).size(11.5).color(TEXT_MUTED));
                                         });
                                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                            if pslug == "free" {
+                                            if p.slug == "free" {
                                                 ui.label(RichText::new("Default Plan").size(11.5).color(GREEN_OK));
                                             } else if ui.add(
                                                 egui::Button::new(RichText::new("Select Plan").strong().color(Color32::WHITE))
@@ -1024,15 +1072,14 @@ impl DeskStreamNativeApp {
                                                     .rounding(Rounding::same(6.0))
                                                     .min_size(Vec2::new(100.0, 28.0)),
                                             ).clicked() {
+                                                self.selected_plan_slug = Some(p.slug.clone());
+                                                self.selected_plan_label = format!("{} — {price_label}", p.name);
+                                                self.payment_confirmed = false;
                                                 if self.account_signed_in_email.is_none() {
-                                                    self.selected_plan_slug = Some(pslug.to_string());
-                                                    self.payment_confirmed = false;
                                                     self.return_to_plans = true;
                                                     self.account_auth_msg = Some(("Please sign in or create an account first to purchase this plan.".to_string(), true));
                                                     self.settings_tab = 6;
                                                 } else {
-                                                    self.selected_plan_slug = Some(pslug.to_string());
-                                                    self.payment_confirmed = false;
                                                     self.license_status_msg = None;
                                                 }
                                             }
@@ -1046,8 +1093,7 @@ impl DeskStreamNativeApp {
                                 ui.add_space(10.0);
                                 ui.separator();
                                 ui.add_space(10.0);
-                                let title = if slug == "enterprise" { "Enterprise Plan — Rs. 559" } else { "Welcome Plan — Rs. 0" };
-                                ui.label(RichText::new(format!("In-App Checkout: {title}")).strong().size(14.0).color(navy));
+                                ui.label(RichText::new(format!("Checkout: {}", self.selected_plan_label)).strong().size(14.0).color(navy));
                                 ui.add_space(6.0);
                                 if !self.payment_confirmed {
                                     if slug == "welcome-plan" {
