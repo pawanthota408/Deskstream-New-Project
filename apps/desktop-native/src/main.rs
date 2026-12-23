@@ -1099,26 +1099,26 @@ impl DeskStreamNativeApp {
                                     if slug == "welcome-plan" {
                                         self.payment_confirmed = true;
                                     } else {
-                                        ui.label(RichText::new("Step 1: Complete Payment via Razorpay").strong().size(12.5).color(TEXT_DARK));
-                                        ui.label(RichText::new("Click below to pay securely with UPI, Card, or Netbanking. Your License Key will be emailed immediately after payment.").size(11.5).color(TEXT_MUTED));
+                                        ui.label(RichText::new("Step 1: Complete Order & Receive License Key").strong().size(12.5).color(TEXT_DARK));
+                                        ui.label(RichText::new("Payment gateway is temporarily skipped — click below to receive your License Number & Activation Key by email.").size(11.5).color(TEXT_MUTED));
                                         ui.add_space(6.0);
                                         ui.horizontal(|ui| {
                                             if ui.add(
-                                                egui::Button::new(RichText::new("Pay with Razorpay").strong().color(Color32::WHITE))
+                                                egui::Button::new(RichText::new("Complete & Send License Key").strong().color(Color32::WHITE))
                                                     .fill(ACCENT_RED)
                                                     .rounding(Rounding::same(6.0))
-                                                    .min_size(Vec2::new(150.0, 32.0)),
+                                                    .min_size(Vec2::new(210.0, 32.0)),
                                             ).clicked() {
-                                                let dev_clean: String = self.local_id.chars().filter(|c| c.is_ascii_digit()).collect();
-                                                let email_q = self.account_signed_in_email.clone().unwrap_or_default();
-                                                let url = format!(
-                                                    "https://friendssoftwaresolutions.in/DeskStream/api/payments/razorpay_checkout.php?plan={slug}&device_id={dev_clean}&email={email_q}"
-                                                );
-                                                let _ = std::process::Command::new("cmd")
-                                                    .args(["/C", "start", "", &url])
-                                                    .spawn();
-                                                self.payment_confirmed = true;
-                                                self.license_status_msg = Some("Razorpay opened! After completing payment, enter your emailed License Key below.".to_string());
+                                                let email = self.account_signed_in_email.clone().unwrap_or_default();
+                                                match core::device_sync::request_license(&slug, &self.local_id, &email) {
+                                                    Ok(msg) => {
+                                                        self.payment_confirmed = true;
+                                                        self.license_status_msg = Some(msg);
+                                                    }
+                                                    Err(err) => {
+                                                        self.license_status_msg = Some(err);
+                                                    }
+                                                }
                                             }
                                             ui.add_space(8.0);
                                             if ui.button("I already have a License Key").clicked() {

@@ -204,6 +204,53 @@ pub fn fetch_plans() -> Result<Vec<PlanInfo>, String> {
     Ok(plans)
 }
 
+/// Temporary bypass while payment gateway is paused: generates a License Number + Activation Key
+/// on Hostinger and emails both to the customer, returning Ok(message) or Err(error).
+pub fn request_license(plan_slug: &str, device_id: &str, email: &str) -> Result<String, String> {
+    let clean_id: String = device_id.chars().filter(|c| c.is_ascii_digit()).collect();
+    let payload = serde_json::json!({
+        "plan_slug": plan_slug,
+        "device_id": clean_id,
+        "email": email.trim(),
+    })
+    .to_string();
+
+    let mut cmd = Command::new("curl.exe");
+    cmd.args([
+        "-s",
+        "-m",
+        "12",
+        "-X",
+        "POST",
+        "-H",
+        "Content-Type: application/json",
+        "-d",
+        &payload,
+        "https://friendssoftwaresolutions.in/DeskStream/api/subscriptions/request_license.php",
+    ]);
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    let out = cmd.output().map_err(|e| format!("Network error: {e}"))?;
+    let body = String::from_utf8_lossy(&out.stdout);
+    let val: serde_json::Value = serde_json::from_str(&body)
+        .map_err(|_| format!("Invalid server response: {}", body.chars().take(120).collect::<String>()))?;
+    if val.get("success").and_then(|v| v.as_bool()) == Some(true) {
+        let msg = val
+            .get("message")
+            .and_then(|v| v.as_str())
+            .unwrap_or("License Key sent to your email.")
+            .to_string();
+        Ok(msg)
+    } else {
+        let msg = val
+            .get("message")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Could not generate license key.")
+            .to_string();
+        Err(msg)
+    }
+}
+
 /// Activates a license key against Hostinger's activate_license.php.
 /// Returns Ok((plan_name, message)) or Err(error_message).
 pub fn activate_license(
