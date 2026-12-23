@@ -154,6 +154,62 @@ pub fn auth_request(
     }
 }
 
+/// Activates a license key against Hostinger's activate_license.php.
+/// Returns Ok((plan_name, message)) or Err(error_message).
+pub fn activate_license(
+    license_key: &str,
+    device_id: &str,
+    email: &str,
+) -> Result<(String, String), String> {
+    let clean_id: String = device_id.chars().filter(|c| c.is_ascii_digit()).collect();
+    let payload = serde_json::json!({
+        "license_key": license_key.trim(),
+        "device_id": clean_id,
+        "email": email.trim(),
+    })
+    .to_string();
+
+    let mut cmd = Command::new("curl.exe");
+    cmd.args([
+        "-s",
+        "-m",
+        "12",
+        "-X",
+        "POST",
+        "-H",
+        "Content-Type: application/json",
+        "-d",
+        &payload,
+        "https://friendssoftwaresolutions.in/DeskStream/api/subscriptions/activate_license.php",
+    ]);
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    let out = cmd.output().map_err(|e| format!("Network error: {e}"))?;
+    let body = String::from_utf8_lossy(&out.stdout);
+    let val: serde_json::Value = serde_json::from_str(&body)
+        .map_err(|_| format!("Invalid server response: {}", body.chars().take(120).collect::<String>()))?;
+    if val.get("success").and_then(|v| v.as_bool()) == Some(true) {
+        let plan_name = val
+            .get("plan_name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Premium Plan")
+            .to_string();
+        let msg = val
+            .get("message")
+            .and_then(|v| v.as_str())
+            .unwrap_or("License activated successfully.")
+            .to_string();
+        Ok((plan_name, msg))
+    } else {
+        let msg = val
+            .get("message")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Invalid or expired license key.")
+            .to_string();
+        Err(msg)
+    }
+}
+
 /// Spawns a daemon thread that registers immediately and refreshes online status every 60s.
 pub fn spawn_device_sync(device_id: String, device_name: String) {
     let _ = std::thread::Builder::new()

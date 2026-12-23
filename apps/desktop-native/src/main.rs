@@ -863,19 +863,71 @@ impl DeskStreamNativeApp {
                                 ui.add(egui::TextEdit::singleline(&mut self.license_key_input).hint_text("Enter license key (e.g. DS-XXXX-XXXX-XXXX)").desired_width(280.0));
                                 if ui.add(egui::Button::new(RichText::new("Activate").strong().color(Color32::WHITE)).fill(ACCENT_RED).rounding(Rounding::same(6.0)).min_size(Vec2::new(90.0, 28.0))).clicked() {
                                     let key = self.license_key_input.trim().to_string();
-                                    if key.len() >= 8 {
-                                        self.license_active = true;
-                                        self.license_status_msg = Some("License activated successfully.".to_string());
-                                        self.save_settings_to_disk();
-                                    } else {
+                                    if key.len() < 6 {
                                         self.license_active = false;
-                                        self.license_status_msg = Some("Enter a valid license key (at least 8 characters).".to_string());
+                                        self.license_status_msg = Some("Enter a valid license key.".to_string());
+                                    } else {
+                                        match core::device_sync::activate_license(&key, &self.local_id, &email) {
+                                            Ok((_plan_name, msg)) => {
+                                                self.license_active = true;
+                                                self.license_status_msg = Some(msg);
+                                                self.save_settings_to_disk();
+                                            }
+                                            Err(err) => {
+                                                self.license_active = false;
+                                                self.license_status_msg = Some(err);
+                                            }
+                                        }
                                     }
                                 }
                             });
                             if let Some(msg) = &self.license_status_msg {
                                 ui.add_space(4.0);
                                 ui.label(RichText::new(msg).size(12.0).color(if self.license_active { GREEN_OK } else { ACCENT_RED }));
+                            }
+                            ui.add_space(16.0);
+                            ui.separator();
+                            ui.add_space(10.0);
+                            ui.label(RichText::new("Available Plans").strong().size(13.5).color(TEXT_DARK));
+                            ui.label(RichText::new("Select a plan to complete payment. Your license key will be emailed after payment.").size(11.5).color(TEXT_MUTED));
+                            ui.add_space(8.0);
+                            let dev_clean: String = self.local_id.chars().filter(|c| c.is_ascii_digit()).collect();
+                            for (pname, pprice, pdur, pslug) in [
+                                ("Free Plan", "Rs. 0", "Default · No login required", "free"),
+                                ("Welcome Plan", "Rs. 0", "6 months · New users", "welcome-plan"),
+                                ("Enterprise Plan", "Rs. 559 / mo", "30 days · Full control, recording, 10 devices", "enterprise"),
+                            ] {
+                                Frame::none()
+                                    .fill(Color32::from_rgb(248, 250, 252))
+                                    .stroke(Stroke::new(1.0_f32, BORDER_LIGHT))
+                                    .rounding(Rounding::same(8.0))
+                                    .inner_margin(Margin::same(10.0))
+                                    .show(ui, |ui| {
+                                        ui.horizontal(|ui| {
+                                            ui.vertical(|ui| {
+                                                ui.label(RichText::new(format!("{pname}  —  {pprice}")).strong().size(13.0).color(navy));
+                                                ui.label(RichText::new(pdur).size(11.5).color(TEXT_MUTED));
+                                            });
+                                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                                if pslug != "free" {
+                                                    if ui.add(
+                                                        egui::Button::new(RichText::new("Select & Pay").strong().color(Color32::WHITE))
+                                                            .fill(ACCENT_RED)
+                                                            .rounding(Rounding::same(6.0))
+                                                            .min_size(Vec2::new(105.0, 28.0)),
+                                                    ).clicked() {
+                                                        let url = format!(
+                                                            "https://friendssoftwaresolutions.in/DeskStream/subscription.php?plan={pslug}&device_id={dev_clean}"
+                                                        );
+                                                        let _ = std::process::Command::new("cmd")
+                                                            .args(["/C", "start", "", &url])
+                                                            .spawn();
+                                                    }
+                                                }
+                                            });
+                                        });
+                                    });
+                                ui.add_space(6.0);
                             }
                         } else {
                             ui.horizontal(|ui| {
